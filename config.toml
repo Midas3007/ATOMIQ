@@ -40,7 +40,9 @@ symbols = ["NVDAx", "TSLAx", "AAPLx", "SPYx", "QQQx", "MSTRx", "COINx", "GOOGLx"
 # ---- FX / stablecoins: same-asset pools across venues + cross-quote triangles ----
 [[universe]]
 class = "fx"
-symbols = ["EURC", "USDT", "PYUSD", "USDG"]
+# Pinned: a copycat "EURC" with spoofed liquidity exists. Pin mints once you've verified them.
+mints = ["HzwqbKZw8HxMN6bF2yFZNrht3c2iXXzpKcFu7uBEDKtr"]  # EURC (Circle)
+symbols = ["USDT", "PYUSD", "USDG"]
 
 # ---- Liquid alts + liquid staking tokens (LST vs SOL pools misprice regularly) ----
 [[universe]]

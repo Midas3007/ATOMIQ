@@ -23,16 +23,18 @@ fn liquid(p: &PoolInfo, cfg: &Config) -> bool {
         && p.volume_24h_usd >= cfg.filters.min_volume_24h_usd
 }
 
-/// Pick the mint behind `symbol` that has the most liquidity across search results.
-/// Copycat tokens reuse popular symbols; the real one almost always dominates liquidity.
+/// Pick the mint behind `symbol` with the most 24h volume across search results.
+/// Copycats reuse popular symbols, and some report absurd `reserve_in_usd` values
+/// (seen live: a fake EURC pool claiming $430M of liquidity while the token had $50).
+/// Volume costs real fees to fake, so it's the safer signal. Pin mints in config anyway.
 pub fn canonical_mint(symbol: &str, results: &[PoolInfo]) -> Option<(String, f64)> {
     let mut by_mint: HashMap<String, f64> = HashMap::new();
     for p in results {
         if p.base_symbol.eq_ignore_ascii_case(symbol) {
-            *by_mint.entry(p.base_mint.clone()).or_default() += p.reserve_usd;
+            *by_mint.entry(p.base_mint.clone()).or_default() += p.volume_24h_usd;
         }
         if p.quote_symbol.eq_ignore_ascii_case(symbol) {
-            *by_mint.entry(p.quote_mint.clone()).or_default() += p.reserve_usd;
+            *by_mint.entry(p.quote_mint.clone()).or_default() += p.volume_24h_usd;
         }
     }
     by_mint.into_iter().max_by(|a, b| a.1.total_cmp(&b.1))
@@ -71,7 +73,7 @@ impl<'a> Discovery<'a> {
                 match self.cg.search_pools(sym).await {
                     Ok(results) => match canonical_mint(sym, &results) {
                         Some((mint, liq)) => {
-                            tracing::info!(symbol = %sym, %mint, liquidity_usd = liq as u64, class = group.class.as_str(), "resolved symbol");
+                            tracing::info!(symbol = %sym, %mint, volume_24h_usd = liq as u64, class = group.class.as_str(), "resolved symbol");
                             self.resolved.insert(sym.clone(), mint.clone());
                             targets.push((group.class, mint));
                         }
@@ -187,7 +189,7 @@ impl<'a> Discovery<'a> {
 mod tests {
     use super::*;
 
-    fn pool(base_sym: &str, base: &str, reserve: f64) -> PoolInfo {
+    fn pool(base_sym: &str, base: &str, reserve: f64, volume: f64) -> PoolInfo {
         PoolInfo {
             address: format!("pool-{base}-{reserve}"),
             name: format!("{base_sym} / USDC"),
@@ -199,19 +201,20 @@ mod tests {
             base_price_usd: Some(1.0),
             quote_price_usd: Some(1.0),
             reserve_usd: reserve,
-            volume_24h_usd: 1e5,
+            volume_24h_usd: volume,
             created_at: None,
         }
     }
 
     #[test]
-    fn canonical_mint_prefers_liquidity_over_copycats() {
+    fn canonical_mint_ignores_fake_reserves() {
+        // modelled on the live EURC copycat: huge reported reserve, little volume
         let results = vec![
-            pool("NVDAx", "REAL", 2_000_000.0),
-            pool("NVDAx", "REAL", 300_000.0),
-            pool("NVDAX", "FAKE", 900_000.0),
-            pool("TSLAx", "TSLA", 5_000_000.0),
+            pool("EURC", "FAKE", 430_000_000.0, 157_000.0),
+            pool("EURC", "REAL", 300_000.0, 1_500_000.0),
+            pool("EURC", "REAL", 20_000.0, 700_000.0),
+            pool("TSLAx", "TSLA", 5_000_000.0, 9_000_000.0),
         ];
-        assert_eq!(canonical_mint("NVDAx", &results).unwrap().0, "REAL");
+        assert_eq!(canonical_mint("EURC", &results).unwrap().0, "REAL");
     }
 }

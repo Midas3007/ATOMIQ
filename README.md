@@ -53,6 +53,8 @@ Raydium `AmmConfig.trade_fee_rate`).
 
 * `net_bps` comes from **mid prices**, so it ignores price impact. Treat it as an upper bound. The executor
   will size each trade with real Jupiter quotes and simulate it before sending.
+* Copycat tokens reuse symbols and can spoof `reserve_in_usd` (a fake EURC claimed $430M). Symbols resolve
+  by 24h volume, but pin verified mints in `config.toml` (EURC already is).
 * CoinGecko prices lag. In testing, the CoinGecko spread across NVDAx pools looked like about 50 bps while the
   live on-chain spread was about 4 bps. That gap is why the live decoders exist.
 * Pools on unsupported programs (Raydium CPMM/AMM v4, Meteora DAMM, forks like Byreal) are
