@@ -40,6 +40,10 @@ pub struct ExecutionConfig {
     pub verified_jsonl: String,
     /// Don't re-verify the same token more often than this.
     pub verify_cooldown_secs: u64,
+    /// After Jupiter rejects a token, hold back its signals this long unless the edge grows
+    /// materially (> max(10 bps, 25%) above the rejected one): stops re-alerting on a
+    /// mispricing that real quotes already showed isn't executable.
+    pub reject_cooldown_secs: u64,
     /// Kamino main-market USDC reserve (flash-loan source).
     pub kamino_usdc_reserve: String,
     /// Bot wallet public key. If it holds < 0.01 SOL, simulations run as a funded
@@ -70,6 +74,7 @@ impl Default for ExecutionConfig {
             max_trade_usd: 25_000.0,
             verified_jsonl: "verified.jsonl".into(),
             verify_cooldown_secs: 60,
+            reject_cooldown_secs: 900,
             kamino_usdc_reserve: "D6q6wuQSrifJKZYpR1M8R4YawnLDtDsMmWM1NbBmgJ59".into(),
             wallet: None,
             sim_payer: None,

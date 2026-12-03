@@ -155,7 +155,10 @@ function opps(list) {
     <th class="r">swaps</th><th class="r">gross bps</th><th class="r">costs bps</th><th class="r">net bps</th><th class="r">needs</th>
     <th class="r">est size</th><th class="r">est profit</th><th>status</th></tr>` +
     list.map(o => {
-      const st = o.suspect ? `<span class="badge b-sus">SUSPECT</span>` : o.actionable ? `<span class="badge b-go">SIGNAL</span>` : `<span class="badge b-no">below</span>`;
+      const rj = o.jupiter_rejected;
+      const st = o.suspect ? `<span class="badge b-sus">SUSPECT</span>`
+        : o.actionable && rj ? `<span class="badge b-rev" title="Jupiter rejected this token's round trip; held back unless the edge grows past ${(rj.signal_net_bps + Math.max(10, Math.abs(rj.signal_net_bps) * 0.25)).toFixed(0)} bps">JUP REJECTED · ${ago(rj.at).replace(" ago", "")}</span>`
+        : o.actionable ? `<span class="badge b-go">SIGNAL</span>` : `<span class="badge b-no">below</span>`;
       return `<tr><td><b>${esc(o.token)}</b></td><td><span class="cls">${esc(o.class)}</span></td>
         <td class="r">${px(o.buy.price_usdc)}</td><td>${solscan(o.buy.pool, o.buy.dex + "/" + o.buy.quote)}</td>
         <td class="r">${px(o.sell.price_usdc)}</td><td>${solscan(o.sell.pool, o.sell.dex + "/" + o.sell.quote)}</td>

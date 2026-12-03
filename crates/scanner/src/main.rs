@@ -329,6 +329,15 @@ async fn watch(cfg: Config, rpc: Rpc, feed: Feed, dashboard_addr: Option<String>
                     .verify(&cfg.execution, &o.token_mint, o.est_size_usd)
                     .await;
                 let best = v.best.as_ref().map(|b| b.profit_usd).unwrap_or(f64::NAN);
+                {
+                    let mut d = dash.lock().unwrap();
+                    if v.profitable || v.error.is_some() {
+                        d.rejected.remove(&o.token_mint);
+                    } else {
+                        d.rejected
+                            .insert(o.token_mint.clone(), (chrono::Utc::now(), o.net_bps));
+                    }
+                }
                 if v.profitable {
                     tracing::info!(token = %o.token, profit_usd = format!("{best:.4}"), "VERIFIED by Jupiter");
                 } else {
@@ -374,10 +383,23 @@ async fn watch(cfg: Config, rpc: Rpc, feed: Feed, dashboard_addr: Option<String>
             _ = wake.notified() => {
                 let open = market_hours::us_market_open(chrono::Utc::now());
                 let opps = spread::evaluate(&reg.snapshot(), &cfg, Source::Live, open);
-                for o in sink.record(&opps)? {
+                // Hold back tokens Jupiter just rejected (unless the edge grew materially).
+                let fresh: Vec<spread::Opportunity> = {
+                    let mut d = dash.lock().unwrap();
+                    opps.iter()
+                        .filter(|o| o.actionable)
+                        .filter(|o| {
+                            let held = d.suppress(&o.token_mint, o.net_bps, cfg.execution.reject_cooldown_secs);
+                            d.suppressed_total += held as u64;
+                            !held
+                        })
+                        .cloned()
+                        .collect()
+                };
+                for o in sink.record(&fresh)? {
                     dash.lock().unwrap().signal(serde_json::to_value(&o)?);
                 }
-                for o in opps.iter().filter(|o| o.actionable) {
+                for o in &fresh {
                     let _ = verify_tx.try_send(o.clone()); // drop if verifier is busy
                 }
                 tokio::time::sleep(Duration::from_millis(200)).await;

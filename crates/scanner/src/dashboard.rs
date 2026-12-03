@@ -27,6 +27,9 @@ pub struct Feed {
     pub simulations: VecDeque<Value>,
     pub signals: VecDeque<Value>,
     pub kamino: Option<Value>,
+    /// token mint -> (when Jupiter rejected it, signal net bps at that time)
+    pub rejected: std::collections::HashMap<String, (DateTime<Utc>, f64)>,
+    pub suppressed_total: u64,
 }
 
 impl Feed {
@@ -47,6 +50,21 @@ impl Feed {
         self.simulated_total += 1;
         self.simulated_success += success as u64;
         Self::push(&mut self.simulations, v);
+    }
+}
+
+impl Feed {
+    /// True if Jupiter rejected this token within `cooldown_secs` and the edge hasn't
+    /// grown materially since. Counts suppressed signals for the dashboard.
+    pub fn suppress(&mut self, mint: &str, net_bps: f64, cooldown_secs: u64) -> bool {
+        let Some((at, rejected_bps)) = self.rejected.get(mint).copied() else {
+            return false;
+        };
+        if (Utc::now() - at).num_seconds() > cooldown_secs as i64 {
+            self.rejected.remove(mint);
+            return false;
+        }
+        net_bps < rejected_bps + (0.25 * rejected_bps.abs()).max(10.0)
     }
 }
 
@@ -174,6 +192,7 @@ pub fn build_state(reg: &Registry, cfg: &Config, feed: &SharedFeed) -> Value {
             "verified_profitable": f.verified_profitable,
             "simulated_total": f.simulated_total,
             "simulated_success": f.simulated_success,
+            "suppressed_total": f.suppressed_total,
             "median_cg_vs_live_bps": median_gap,
         },
         "thresholds": {
@@ -183,7 +202,13 @@ pub fn build_state(reg: &Registry, cfg: &Config, feed: &SharedFeed) -> Value {
             "alt": cfg.thresholds.alt_min_net_bps,
             "longtail": cfg.thresholds.longtail_min_net_bps,
         },
-        "opportunities": live.iter().take(40).collect::<Vec<_>>(),
+        "opportunities": live.iter().take(40).map(|o| {
+            let mut v = serde_json::to_value(o).unwrap_or(Value::Null);
+            if let Some((at, bps)) = f.rejected.get(&o.token_mint) {
+                v["jupiter_rejected"] = json!({"at": at, "signal_net_bps": bps});
+            }
+            v
+        }).collect::<Vec<_>>(),
         "tokens": token_list,
         "cross_issuer": cross_issuer,
         "signals": f.signals,
@@ -260,4 +285,27 @@ fn cross_issuer(reg: &Registry, snap: &crate::registry::Snapshot) -> Vec<Value> 
             .total_cmp(&a["per_share_gap_bps"].as_f64().unwrap_or(0.0).abs())
     });
     rows
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejected_tokens_are_held_back_until_the_edge_grows() {
+        let mut f = Feed::default();
+        assert!(!f.suppress("M", 50.0, 900)); // never rejected
+        f.rejected.insert("M".into(), (Utc::now(), 40.0));
+        assert!(f.suppress("M", 45.0, 900)); // same mispricing
+        assert!(f.suppress("M", 49.9, 900)); // +9.9 bps: below max(10, 25%) = 10
+        assert!(!f.suppress("M", 51.0, 900)); // grew past the bar: re-verify
+        // big edges need 25% more
+        f.rejected.insert("B".into(), (Utc::now(), 200.0));
+        assert!(f.suppress("B", 240.0, 900));
+        assert!(!f.suppress("B", 251.0, 900));
+        // cooldown over: forgotten
+        f.rejected.insert("O".into(), (Utc::now() - chrono::Duration::seconds(901), 40.0));
+        assert!(!f.suppress("O", 40.0, 900));
+        assert!(!f.rejected.contains_key("O"));
+    }
 }
