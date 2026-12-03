@@ -139,7 +139,7 @@ function kpis(s) {
   const st = s.stats, k = s.kamino;
   const items = [
     [st.tokens, "tokens tracked", `${st.pools} pools`],
-    [st.live_pools, "pools decoded live", "Raydium CLMM (+Byreal, PancakeSwap) · Orca · Meteora DLMM"],
+    [st.live_pools, "pools decoded live", "Raydium CLMM+forks · AMM v4 · Orca · Meteora DLMM"],
     [st.signals_total, "signals", "fee-netted edge ≥ threshold"],
     [`${st.verified_profitable}/${st.verified_total}`, "Jupiter-verified profitable", "real round-trip quotes"],
     [`${st.simulated_success}/${st.simulated_total}`, "simulations succeeded", "atomic flash-loan tx"],

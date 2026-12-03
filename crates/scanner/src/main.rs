@@ -193,8 +193,8 @@ async fn poll_once(rpc: &Rpc, reg: &Registry) -> Result<()> {
             reg.apply_account(a, kind, &acct.data, slot);
         }
     }
-    if let Err(e) = reg.refresh_dlmm_books(rpc).await {
-        tracing::warn!(error = %format_args!("{e:#}"), "DLMM bin arrays refresh failed");
+    if let Err(e) = reg.refresh_aux(rpc).await {
+        tracing::warn!(error = %format_args!("{e:#}"), "aux refresh (DLMM bins, AMM vaults) failed");
     }
     Ok(())
 }
@@ -245,16 +245,16 @@ async fn watch(cfg: Config, rpc: Rpc, feed: Feed, dashboard_addr: Option<String>
     match feed {
         Feed::Ws => {
             tokio::spawn(ws::run(cfg.rpc.ws_url.clone(), reg.clone(), wake.clone()));
-            // DLMM depth lives in bin arrays the ws feed doesn't subscribe to: poll them.
+            // DLMM bins and AMM vaults aren't in the ws subscription: poll them.
             let (reg, rpc, wake) = (reg.clone(), rpc.clone(), wake.clone());
             tokio::spawn(async move {
                 let mut tick = tokio::time::interval(Duration::from_secs(3));
                 loop {
                     tick.tick().await;
-                    match reg.refresh_dlmm_books(&rpc).await {
+                    match reg.refresh_aux(&rpc).await {
                         Ok(()) => wake.notify_one(),
                         Err(e) => {
-                            tracing::warn!(error = %format_args!("{e:#}"), "DLMM bin arrays refresh failed")
+                            tracing::warn!(error = %format_args!("{e:#}"), "aux refresh (DLMM bins, AMM vaults) failed")
                         }
                     }
                 }

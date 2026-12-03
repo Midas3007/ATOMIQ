@@ -299,12 +299,15 @@ mod tests {
         assert!(f.suppress("M", 45.0, 900)); // same mispricing
         assert!(f.suppress("M", 49.9, 900)); // +9.9 bps: below max(10, 25%) = 10
         assert!(!f.suppress("M", 51.0, 900)); // grew past the bar: re-verify
-        // big edges need 25% more
+                                              // big edges need 25% more
         f.rejected.insert("B".into(), (Utc::now(), 200.0));
         assert!(f.suppress("B", 240.0, 900));
         assert!(!f.suppress("B", 251.0, 900));
         // cooldown over: forgotten
-        f.rejected.insert("O".into(), (Utc::now() - chrono::Duration::seconds(901), 40.0));
+        f.rejected.insert(
+            "O".into(),
+            (Utc::now() - chrono::Duration::seconds(901), 40.0),
+        );
         assert!(!f.suppress("O", 40.0, 900));
         assert!(!f.rejected.contains_key("O"));
     }

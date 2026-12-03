@@ -21,6 +21,7 @@ pub const METEORA_DLMM: &str = "LBUZKhRxPF3XUpBCjp4YzTKgLccjZhTSDM9YuVaPwxo";
 /// discriminators, 1,544-byte pool), verified on mainnet: Byreal and PancakeSwap v3 Solana.
 pub const BYREAL_CLMM: &str = "REALQqNEomY6cQGZJUGwywTBD2UmDT32rZcNnfxQ5N2";
 pub const PANCAKESWAP_V3: &str = "HpNfyc2Saw7RKkQd8nEL4khUcuPhQ7WwY1B2qjx8jxFq";
+pub const RAYDIUM_AMM_V4: &str = "675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8";
 
 pub const USDC: &str = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 pub const USDT: &str = "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB";
@@ -31,6 +32,8 @@ pub enum PoolKind {
     RaydiumClmm,
     OrcaWhirlpool,
     MeteoraDlmm,
+    /// Constant-product AMM; reserves live in two SPL vault accounts.
+    RaydiumAmmV4,
 }
 
 impl PoolKind {
@@ -39,6 +42,7 @@ impl PoolKind {
             RAYDIUM_CLMM | BYREAL_CLMM | PANCAKESWAP_V3 => Some(Self::RaydiumClmm),
             ORCA_WHIRLPOOL => Some(Self::OrcaWhirlpool),
             METEORA_DLMM => Some(Self::MeteoraDlmm),
+            RAYDIUM_AMM_V4 => Some(Self::RaydiumAmmV4),
             _ => None,
         }
     }
@@ -63,6 +67,20 @@ pub struct DecodedPool {
     /// Meteora DLMM: (active bin id, bin step in bps). Depth and the real bid/ask live in
     /// separate bin-array accounts, see [`dlmm_book`].
     pub active_bin: Option<(i32, u16)>,
+    /// Raydium AMM v4: where the reserves live. Price and depth are filled in from the
+    /// vault balances by [`DecodedPool::set_reserves`].
+    pub vaults: Option<AmmVaults>,
+    /// (reserve A, reserve B) in raw units, net of pending PnL (constant-product pools).
+    pub reserves_raw: Option<(f64, f64)>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct AmmVaults {
+    pub coin_vault: String,
+    pub pc_vault: String,
+    /// Fees owed to the protocol still sitting in the vaults (not tradable liquidity).
+    pub pnl_coin: u64,
+    pub pnl_pc: u64,
 }
 
 impl DecodedPool {
@@ -70,12 +88,27 @@ impl DecodedPool {
     /// fraction `1.0` under a linear approximation, within the current tick range:
     /// dy = L * d(sqrtP) ~ L * sqrtP * x/2  (quote = B),  dx = L * d(1/sqrtP) ~ L/sqrtP * x/2 (quote = A).
     pub fn depth_raw_per_frac(&self, quote_is_b: bool) -> Option<f64> {
+        // constant product: dy/y = dP/(2P) for a small move, so quote per fraction = y/2
+        if let Some((a, b)) = self.reserves_raw {
+            return Some(if quote_is_b { b / 2.0 } else { a / 2.0 });
+        }
         let l = self.liquidity? as f64;
         let s = self.sqrt_price_raw?;
         if l <= 0.0 || s <= 0.0 {
             return None;
         }
         Some(if quote_is_b { l * s / 2.0 } else { l / s / 2.0 })
+    }
+
+    /// Fill price and reserves of a constant-product pool from its vault balances.
+    pub fn set_reserves(&mut self, coin_balance: u64, pc_balance: u64) {
+        let Some(v) = &self.vaults else { return };
+        let a = coin_balance.saturating_sub(v.pnl_coin) as f64;
+        let b = pc_balance.saturating_sub(v.pnl_pc) as f64;
+        if a > 0.0 && b > 0.0 {
+            self.reserves_raw = Some((a, b));
+            self.price_b_per_a_raw = b / a;
+        }
     }
 
     /// Price of A in B with decimals applied (UI units).
@@ -89,6 +122,9 @@ fn pubkey_at(d: &[u8], off: usize) -> String {
 }
 fn u16_at(d: &[u8], off: usize) -> u16 {
     u16::from_le_bytes(d[off..off + 2].try_into().unwrap())
+}
+fn u64_at(d: &[u8], off: usize) -> u64 {
+    u64::from_le_bytes(d[off..off + 8].try_into().unwrap())
 }
 fn u32_at(d: &[u8], off: usize) -> u32 {
     u32::from_le_bytes(d[off..off + 4].try_into().unwrap())
@@ -122,6 +158,8 @@ pub fn decode(kind: PoolKind, d: &[u8]) -> Result<DecodedPool> {
                 liquidity: Some(u128_at(d, 237)),
                 sqrt_price_raw: Some(sqrt),
                 active_bin: None,
+                vaults: None,
+                reserves_raw: None,
             })
         }
         // Whirlpool: disc(8) config(32) bump(1) tick_spacing(2) tick_spacing_seed(2)
@@ -142,11 +180,46 @@ pub fn decode(kind: PoolKind, d: &[u8]) -> Result<DecodedPool> {
                 liquidity: Some(u128_at(d, 49)),
                 sqrt_price_raw: Some(sqrt),
                 active_bin: None,
+                vaults: None,
+                reserves_raw: None,
             })
         }
         // LbPair: disc(8) StaticParameters(32: base_factor u16 @8 ... base_fee_power_factor u8 @38)
         //   VariableParameters(32) bump(1) bin_step_seed(2) pair_type(1) active_id i32 @76
         //   bin_step u16 @80 status(1) ... token_x_mint @88 token_y_mint @120
+        // Raydium AMM v4 AmmInfo (752 bytes, all u64 up to 336): status @0, coin/pc decimals
+        // @32/@40, swap fee numerator/denominator @176/@184, need_take_pnl coin/pc @192/@200;
+        // then pubkeys: coin vault @336, pc vault @368, coin mint @400, pc mint @432.
+        // Only status 6 (SwapOnly, no order book) is priced: with an order book part of the
+        // liquidity sits in OpenBook orders and the vaults alone would misprice it.
+        PoolKind::RaydiumAmmV4 => {
+            if d.len() < 464 {
+                bail!("raydium amm v4 account too short: {}", d.len());
+            }
+            let status = u64_at(d, 0);
+            if status != 6 {
+                bail!("raydium amm v4 status {status} (only SwapOnly pools are priced)");
+            }
+            let (num, den) = (u64_at(d, 176), u64_at(d, 184));
+            Ok(DecodedPool {
+                kind,
+                mint_a: pubkey_at(d, 400),
+                mint_b: pubkey_at(d, 432),
+                price_b_per_a_raw: f64::NAN, // until the vault balances are read
+                fee_rate: (den > 0).then(|| num as f64 / den as f64),
+                fee_config: None,
+                liquidity: None,
+                sqrt_price_raw: None,
+                active_bin: None,
+                vaults: Some(AmmVaults {
+                    coin_vault: pubkey_at(d, 336),
+                    pc_vault: pubkey_at(d, 368),
+                    pnl_coin: u64_at(d, 192),
+                    pnl_pc: u64_at(d, 200),
+                }),
+                reserves_raw: None,
+            })
+        }
         PoolKind::MeteoraDlmm => {
             if d.len() < 152 {
                 bail!("dlmm account too short: {}", d.len());
@@ -176,6 +249,8 @@ pub fn decode(kind: PoolKind, d: &[u8]) -> Result<DecodedPool> {
                 liquidity: None,
                 sqrt_price_raw: None,
                 active_bin: Some((active_id, bin_step)),
+                vaults: None,
+                reserves_raw: None,
             })
         }
     }
@@ -570,5 +645,25 @@ mod tests {
         // plain SPL token: nothing
         let (_, usdc) = fixture("mint_usdc");
         assert_eq!(decode_token_traits(&usdc, 1050), TokenTraits::default());
+    }
+
+    #[test]
+    fn raydium_amm_v4_prices_from_vault_reserves() {
+        let (owner, data) = fixture("raydium_amm_v4_ray_usdc");
+        assert_eq!(PoolKind::from_owner(&owner), Some(PoolKind::RaydiumAmmV4));
+        let mut d = decode(PoolKind::RaydiumAmmV4, &data).unwrap();
+        assert_eq!(d.mint_b, USDC);
+        assert!((d.fee_rate.unwrap() - 0.0025).abs() < 1e-12);
+        assert!(d.price_b_per_a_raw.is_nan()); // unknown until the vaults are read
+        let v = d.vaults.clone().unwrap();
+        // reserves net of pending PnL: 1,000 RAY and 1,300 USDC (+ PnL) -> $1.30
+        d.set_reserves(1_000_000_000 + v.pnl_coin, 1_300_000_000 + v.pnl_pc);
+        assert!((d.price_b_per_a(6, 6) - 1.3).abs() < 1e-12);
+        // constant product: $1,300 of USDC reserve absorbs $6.50 per 1% move
+        assert!((d.depth_raw_per_frac(true).unwrap() / 1e6 * 0.01 - 6.5).abs() < 1e-9);
+        // a non-SwapOnly status is refused rather than mispriced
+        let mut other = data.clone();
+        other[0] = 1;
+        assert!(decode(PoolKind::RaydiumAmmV4, &other).is_err());
     }
 }

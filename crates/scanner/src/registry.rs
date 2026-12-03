@@ -69,6 +69,8 @@ pub struct Registry {
     /// Every coin seen in a CoinGecko category, by Solana mint (price is CoinGecko's
     /// aggregate across all chains and venues). Used for the cross-issuer view.
     pub cg_coins: DashMap<String, CategoryCoin>,
+    /// pools whose decode failure was already logged (log once, not every poll)
+    decode_warned: DashMap<String, ()>,
     /// bumps whenever the set of pools changes (websocket task resubscribes on change)
     pub generation: AtomicU64,
 }
@@ -243,6 +245,15 @@ impl Registry {
                     if p.live.as_ref().is_some_and(|l| l.slot > slot) {
                         return; // never go backwards
                     }
+                    let mut decoded = decoded;
+                    // AMM v4: the pool account doesn't hold the reserves; keep the last
+                    // vault reading until refresh_aux brings a new one.
+                    if let Some((a, b)) = p.live.as_ref().and_then(|l| l.decoded.reserves_raw) {
+                        if decoded.vaults.is_some() {
+                            decoded.reserves_raw = Some((a, b));
+                            decoded.price_b_per_a_raw = b / a;
+                        }
+                    }
                     p.live = Some(LiveState {
                         decoded,
                         fee,
@@ -251,7 +262,11 @@ impl Registry {
                     });
                 }
             }
-            Err(e) => tracing::warn!(pool = %addr, error = %format_args!("{e:#}"), "decode failed"),
+            Err(e) => {
+                if self.decode_warned.insert(addr.to_string(), ()).is_none() {
+                    tracing::warn!(pool = %addr, error = %format_args!("{e:#}"), "decode failed (not priced)");
+                }
+            }
         }
     }
 
@@ -288,26 +303,35 @@ impl Registry {
         out
     }
 
-    /// Refresh DLMM books: fetch the bin arrays around each live DLMM pool's active bin
-    /// (previous, current, next array, so ±70 bins at least) in one batched call.
-    pub async fn refresh_dlmm_books(&self, rpc: &Rpc) -> Result<()> {
-        let mut want: Vec<(String, i32, u16, usize)> = Vec::new();
+    /// Refresh the state that lives outside the pool accounts, in one batched call:
+    /// Meteora DLMM bin arrays around each active bin (previous, current, next array,
+    /// so ±70 bins at least) and Raydium AMM v4 vault balances (the reserves).
+    pub async fn refresh_aux(&self, rpc: &Rpc) -> Result<()> {
+        let mut dlmm: Vec<(String, i32, u16, usize)> = Vec::new();
+        let mut amm: Vec<(String, usize)> = Vec::new();
         let mut addrs: Vec<String> = Vec::new();
         for p in self.pools.iter() {
-            let Some((active, step)) = p.live.as_ref().and_then(|l| l.decoded.active_bin) else {
+            let Some(live) = p.live.as_ref() else {
                 continue;
             };
-            let idx = dex::dlmm_bin_array_index(active);
-            want.push((p.key().clone(), active, step, addrs.len()));
-            for i in idx - 1..=idx + 1 {
-                addrs.push(dex::dlmm_bin_array_address(p.key(), i)?);
+            if let Some((active, step)) = live.decoded.active_bin {
+                let idx = dex::dlmm_bin_array_index(active);
+                dlmm.push((p.key().clone(), active, step, addrs.len()));
+                for i in idx - 1..=idx + 1 {
+                    addrs.push(dex::dlmm_bin_array_address(p.key(), i)?);
+                }
+            }
+            if let Some(v) = &live.decoded.vaults {
+                amm.push((p.key().clone(), addrs.len()));
+                addrs.push(v.coin_vault.clone());
+                addrs.push(v.pc_vault.clone());
             }
         }
         if addrs.is_empty() {
             return Ok(());
         }
         let (_, accts) = rpc.get_multiple(&addrs).await?;
-        for (pool, active, step, at) in want {
+        for (pool, active, step, at) in dlmm {
             let arrays: Vec<&[u8]> = accts[at..at + 3]
                 .iter()
                 .flatten()
@@ -319,6 +343,21 @@ impl Registry {
                 }
                 None => {
                     self.dlmm_books.remove(&pool);
+                }
+            }
+        }
+        // SPL token account: amount u64 at byte 64
+        let amount = |a: &Option<crate::rpc::Account>| {
+            a.as_ref()
+                .filter(|a| a.data.len() >= 72)
+                .map(|a| u64::from_le_bytes(a.data[64..72].try_into().unwrap()))
+        };
+        for (pool, at) in amm {
+            if let (Some(coin), Some(pc)) = (amount(&accts[at]), amount(&accts[at + 1])) {
+                if let Some(mut p) = self.pools.get_mut(&pool) {
+                    if let Some(live) = p.live.as_mut() {
+                        live.decoded.set_reserves(coin, pc);
+                    }
                 }
             }
         }

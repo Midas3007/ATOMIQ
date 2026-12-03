@@ -17,7 +17,7 @@ short, the repay fails and the whole transaction reverts, so a bad trade costs n
 ```
 CoinGecko API ─────► discovery (categories/symbols → canonical mints → liquid pools, QUOTE/USDC rate pools)
                                  │
-Solana RPC (poll / ws) ──► decoders (Raydium CLMM · Orca Whirlpool · Meteora DLMM) ──► registry
+Solana RPC (poll / ws) ──► decoders (Raydium CLMM+forks · Orca · Meteora DLMM · Raydium AMM v4) ──► registry
                                  │
                           spread engine (USDC-normalised, fee-netted, depth-sized, market-hours aware)
                                  │  signal
@@ -79,7 +79,7 @@ Without a key the same on-chain endpoints are served from `api.geckoterminal.com
 
 ## How Solana is used
 
-* **Pool state, decoded directly:** Raydium CLMM (and its byte-identical forks Byreal and PancakeSwap v3), Orca Whirlpool and Meteora DLMM accounts are read with
+* **Pool state, decoded directly:** Raydium CLMM (and its byte-identical forks Byreal and PancakeSwap v3), Orca Whirlpool, Meteora DLMM and Raydium AMM v4 accounts are read with
   `getMultipleAccounts` (or streamed with `accountSubscribe`) and decoded byte by byte into price, fee
   and active liquidity. Offsets are verified against mainnet fixtures in `crates/scanner/tests/fixtures`.
 * **Fees from chain, not guesses:** Whirlpool `fee_rate`, Raydium `AmmConfig.trade_fee_rate`, the DLMM base fee.
@@ -107,6 +107,12 @@ Price and market data provided by [CoinGecko](https://www.coingecko.com/en/api/)
 Routes: two pools with the same quote (2 swaps), or a triangular route through a QUOTE/USDC pool (3–4 swaps).
 Every route is fee-netted using fees decoded on-chain (Whirlpool `fee_rate`, the DLMM base fee,
 Raydium `AmmConfig.trade_fee_rate`).
+
+**Raydium AMM v4 pricing.** The pool account holds no reserves; they sit in two SPL vault accounts that
+are read alongside the DLMM bin arrays in one batched call. Price is the reserve ratio net of protocol
+fees still in the vaults (`need_take_pnl`), and depth is half the quote reserve per fractional move
+(constant product). Only `SwapOnly` pools are priced: with an OpenBook order book, part of the
+liquidity sits in orders and the vaults alone would misprice it.
 
 **Meteora DLMM pricing.** Inside a DLMM bin the price is fixed, so the active bin's price is only
 executable if that bin holds both tokens. ATOMIQ reads the bin arrays around the active bin (PDA
@@ -174,7 +180,7 @@ real size. Stablecoin round trips cost about 0.5 bps, so the flash-loan fee and 
 * CoinGecko's indexed pool prices differ from the live mid (the median gap is about 20 bps, often close to the pool fee,
   consistent with traded prices sitting on one side of mid). In testing, the CoinGecko spread across NVDAx pools looked
   like about 50 bps while the live on-chain spread was about 4 bps. That gap is why the live decoders exist.
-* Pools on unsupported programs (Raydium CPMM/AMM v4, Meteora DAMM, Jupiter Lend AMM) are
+* Pools on unsupported programs (Raydium CPMM, Meteora DAMM, Jupiter Lend AMM, ZeroFi, Hadron) are
   discovered and shown with CoinGecko prices only; the live engine skips them.
 * **Token-2022 transfer fees are read from each mint and charged on every leg.** Pool fees don't include
   them, and Jupiter quotes do. Pre-IPO tokens carry them: PreStocks' ANTHRP, OPENAI and NEURALINK charge 1% per
