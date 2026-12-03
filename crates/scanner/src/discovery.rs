@@ -73,11 +73,14 @@ impl<'a> Discovery<'a> {
                     match self.cg.category_solana_coins(cat).await {
                         Ok(c) => {
                             tracing::info!(category = %cat, solana_coins = c.len(), "category loaded");
+                            for coin in &c {
+                                self.reg.cg_coins.insert(coin.mint.clone(), coin.clone());
+                            }
                             coins.extend(c);
                             loaded += 1;
                         }
                         Err(e) => {
-                            tracing::warn!(category = %cat, error = %e, "category fetch failed")
+                            tracing::warn!(category = %cat, error = %format_args!("{e:#}"), "category fetch failed")
                         }
                     }
                 }
@@ -116,7 +119,9 @@ impl<'a> Discovery<'a> {
                         }
                         None => tracing::warn!(symbol = %sym, "no pools found for symbol"),
                     },
-                    Err(e) => tracing::warn!(symbol = %sym, error = %e, "search failed"),
+                    Err(e) => {
+                        tracing::warn!(symbol = %sym, error = %format_args!("{e:#}"), "search failed")
+                    }
                 }
             }
         }
@@ -124,7 +129,7 @@ impl<'a> Discovery<'a> {
         if self.cfg.trending.enabled {
             match self.trending_targets().await {
                 Ok(t) => targets.extend(t),
-                Err(e) => tracing::warn!(error = %e, "trending fetch failed"),
+                Err(e) => tracing::warn!(error = %format_args!("{e:#}"), "trending fetch failed"),
             }
         }
 
@@ -138,7 +143,7 @@ impl<'a> Discovery<'a> {
             let pools = match self.cg.token_pools(&mint).await {
                 Ok(p) => p,
                 Err(e) => {
-                    tracing::warn!(%mint, error = %e, "token pools failed");
+                    tracing::warn!(%mint, error = %format_args!("{e:#}"), "token pools failed");
                     continue;
                 }
             };
@@ -186,7 +191,9 @@ impl<'a> Discovery<'a> {
                         self.reg.rate_pools.insert(q.clone(), addr);
                     }
                 }
-                Err(e) => tracing::warn!(quote = %q, error = %e, "rate pool lookup failed"),
+                Err(e) => {
+                    tracing::warn!(quote = %q, error = %format_args!("{e:#}"), "rate pool lookup failed")
+                }
             }
         }
         Ok(added)

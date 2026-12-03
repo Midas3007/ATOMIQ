@@ -67,6 +67,7 @@ each live price is compared against.
 | Endpoint | Used for |
 |---|---|
 | `GET /coins/markets?category=xstocks-ecosystem` (plus `ondo-tokenized-assets`, `tokenized-pre-ipo-stocks`) | The tokenized-stock universe (about 590 Solana tokens), ranked by 24h volume, top 60 kept |
+| `GET /coins/markets?category=ondo-tokenized-assets` prices | The **cross-issuer view**: CoinGecko's aggregate price for Ondo's token for each stock (NVDAon, TSLAon…), the reference each xStock is compared against |
 | `GET /coins/list?include_platform=true` | Coin id → Solana mint mapping for those category coins |
 | `GET /onchain/search/pools?network=solana` | Resolving symbols (USDT, PYUSD, JUP, JitoSOL…) to canonical mints. The mint with the most **24h volume** wins, which defeats copycat tokens that spoof liquidity |
 | `GET /onchain/networks/solana/tokens/{mint}/pools` | Every pool per token: DEX, quote token, reserve, 24h volume, prices. Filtered by liquidity and routable quote (USDC/USDT/SOL) |
@@ -114,6 +115,23 @@ executable if that bin holds both tokens. ATOMIQ reads the bin arrays around the
 liquidity a 1% move crosses. Before this, a JUP/USDC pool with 2% bins and a one-sided active bin
 produced phantom 100–170 bps "edges" every few seconds (all rejected by Jupiter). After it, they're gone,
 and that pool's gap to CoinGecko's indexed price fell from +111 bps to +15 bps.
+
+## Cross-issuer gap (tokenized-stock premium tracker)
+
+The same stock is tokenized by more than one issuer. ATOMIQ pairs every tracked xStock with Ondo's
+token for the same stock (`NVDAx` ↔ `NVDAon`, matched on the ticker) and compares them per share:
+
+* xStock: the median live price across its Solana pools, USDC-normalised.
+* Ondo: CoinGecko's aggregate price across all chains. Ondo's Solana liquidity is a few thousand
+  dollars, so this is a premium signal, not an atomic arbitrage.
+* Both are Token-2022 tokens with a **scaled-UI multiplier** (wallet balance = raw × multiplier = shares,
+  used for dividends and splits). CoinGecko and the pools quote per raw token, so each price is divided
+  by its own multiplier, read from the mint account on-chain and including scheduled multiplier changes.
+
+Why the multiplier matters: GMEx trades at $25.43 and GMEon at $25.74, a −122 bps raw gap. Their
+multipliers are 1.0053 and 1.0171, so per share the gap is about −5 bps. Ignoring the multiplier would
+show a fake 1.2% premium. The dashboard shows the raw gap, the per-share gap against the live price,
+and a CoinGecko-vs-CoinGecko per-share gap (same source and lag on both sides).
 
 ## Signal → verification pipeline
 
@@ -170,6 +188,7 @@ real size. Stablecoin round trips cost about 0.5 bps, so the flash-loan fee and 
 - [ ] Live sending: sign with the bot keypair, submit as a Jito bundle (off by default)
 - [x] Dashboard: live spread radar, Jupiter verdicts, simulations, universe with the CoinGecko vs on-chain gap
 - [x] Runs without API keys (keyless CoinGecko/GeckoTerminal + Jupiter fallbacks)
-- [ ] Cross-issuer view (xStocks vs Ondo), landed bundles
+- [x] Cross-issuer view: xStocks vs Ondo per share, Token-2022 multipliers read on-chain
+- [ ] Landed bundles (live sending)
 - [ ] Optional Pinocchio guard program (profit assertion plus conditional tip)
 - [ ] Decoders for Raydium CPMM / Meteora DAMM v2

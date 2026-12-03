@@ -20,7 +20,7 @@ pub async fn run(url: String, reg: Arc<Registry>, wake: Arc<Notify>) {
         match session(&url, &reg, &wake).await {
             Ok(()) => backoff = 1, // pool set changed: resubscribe immediately
             Err(e) => {
-                tracing::warn!(error = %e, backoff, "websocket session ended");
+                tracing::warn!(error = %format_args!("{e:#}"), backoff, "websocket session ended");
                 tokio::time::sleep(Duration::from_secs(backoff)).await;
                 backoff = (backoff * 2).min(30);
             }

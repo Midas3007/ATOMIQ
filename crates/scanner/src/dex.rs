@@ -177,6 +177,37 @@ pub fn decode_clmm_fee(d: &[u8]) -> Result<f64> {
     Ok(u32_at(d, 47) as f64 / 1_000_000.0)
 }
 
+/// Token-2022 ScaledUiAmount multiplier (xStocks, Ondo Global Markets): wallets show
+/// raw × multiplier, which equals shares, so price per share = raw price / multiplier.
+/// Mint layout: base 82 bytes padded to 165, account type at 165, then TLV extensions
+/// `[type u16][len u16][data]`. ScaledUiAmountConfig (type 25): authority(32),
+/// multiplier f64, new_multiplier_effective_timestamp i64, new_multiplier f64.
+/// Returns None for mints without the extension (plain SPL tokens).
+pub fn decode_scaled_ui_multiplier(d: &[u8], now_unix: i64) -> Option<f64> {
+    const SCALED_UI_AMOUNT: u16 = 25;
+    if d.len() <= 166 || d[165] != 1 {
+        return None;
+    }
+    let mut o = 166;
+    while o + 4 <= d.len() {
+        let t = u16_at(d, o);
+        let len = u16_at(d, o + 2) as usize;
+        if t == 0 || o + 4 + len > d.len() {
+            return None;
+        }
+        if t == SCALED_UI_AMOUNT && len >= 56 {
+            let b = o + 4 + 32;
+            let mult = f64::from_le_bytes(d[b..b + 8].try_into().ok()?);
+            let ts = i64::from_le_bytes(d[b + 8..b + 16].try_into().ok()?);
+            let new = f64::from_le_bytes(d[b + 16..b + 24].try_into().ok()?);
+            let m = if now_unix >= ts { new } else { mult };
+            return (m.is_finite() && m > 0.0).then_some(m);
+        }
+        o += 4 + len;
+    }
+    None
+}
+
 /// SPL Token / Token-2022 mint: decimals live at byte 44 in both programs.
 pub fn decode_mint_decimals(d: &[u8]) -> Result<u8> {
     if d.len() < 45 {
@@ -423,5 +454,19 @@ mod tests {
         assert!((130.0..145.0).contains(&usd_per_pct), "{usd_per_pct}");
         // the phantom edge: active-bin price sits ~1% below the real mid
         assert!((b.mid_raw / d.price_b_per_a_raw - 1.0 - 0.00995).abs() < 1e-4);
+    }
+
+    #[test]
+    fn scaled_ui_multiplier_follows_the_schedule() {
+        let (_, nvdax) = fixture("mint_nvdax");
+        // NVDAx: multiplier 1.0017011..., switching to 1.0028200... at 1796175000
+        let before = decode_scaled_ui_multiplier(&nvdax, 1_796_174_999).unwrap();
+        let after = decode_scaled_ui_multiplier(&nvdax, 1_796_175_000).unwrap();
+        assert!((before - 1.001701196801074).abs() < 1e-12, "{before}");
+        assert!((after - 1.0028200945446666).abs() < 1e-12, "{after}");
+        assert_eq!(decode_mint_decimals(&nvdax).unwrap(), 8);
+        // plain SPL mint: no extension
+        let (_, usdc) = fixture("mint_usdc");
+        assert_eq!(decode_scaled_ui_multiplier(&usdc, 1_796_175_000), None);
     }
 }

@@ -68,10 +68,12 @@ pub async fn serve(addr: String, reg: Arc<Registry>, cfg: Arc<Config>, feed: Sha
         Ok(listener) => {
             tracing::info!("dashboard on http://{addr}");
             if let Err(e) = axum::serve(listener, app).await {
-                tracing::error!(error = %e, "dashboard server stopped");
+                tracing::error!(error = %format_args!("{e:#}"), "dashboard server stopped");
             }
         }
-        Err(e) => tracing::error!(error = %e, %addr, "dashboard could not bind"),
+        Err(e) => {
+            tracing::error!(error = %format_args!("{e:#}"), %addr, "dashboard could not bind")
+        }
     }
 }
 
@@ -153,6 +155,8 @@ pub fn build_state(reg: &Registry, cfg: &Config, feed: &SharedFeed) -> Value {
             .total_cmp(&a["volume_24h_usd"].as_f64().unwrap_or(0.0))
     });
 
+    let cross_issuer = cross_issuer(reg, &snap);
+
     let f = feed.lock().unwrap();
     json!({
         "now": now,
@@ -179,8 +183,79 @@ pub fn build_state(reg: &Registry, cfg: &Config, feed: &SharedFeed) -> Value {
         },
         "opportunities": live.iter().take(40).collect::<Vec<_>>(),
         "tokens": token_list,
+        "cross_issuer": cross_issuer,
         "signals": f.signals,
         "verifications": f.verifications,
         "simulations": f.simulations,
     })
+}
+
+/// Live Solana price of `mint` in USDC: median across its live pools (USDC-normalised).
+fn live_usdc_price(snap: &crate::registry::Snapshot, mint: &str) -> Option<f64> {
+    let mut px: Vec<f64> = snap
+        .pools
+        .values()
+        .filter(|p| p.role == Role::Asset && p.token_mint == mint)
+        .filter_map(|p| {
+            let q = p.quote_mint();
+            Some(snap.live_price(p, mint)? * snap.usdc_rate(q, true)?.0)
+        })
+        .filter(|x| x.is_finite() && *x > 0.0)
+        .collect();
+    if px.is_empty() {
+        return None;
+    }
+    px.sort_by(f64::total_cmp);
+    Some(px[px.len() / 2])
+}
+
+/// Same stock, two issuers: the xStock's live Solana price against CoinGecko's aggregate
+/// price for the other issuer's token (Ondo), each divided by its own Token-2022
+/// scaled-UI multiplier so the gap is per share. CoinGecko quotes these tokens per raw
+/// token (its NVDAx price matches the raw pool price), hence the division.
+fn cross_issuer(reg: &Registry, snap: &crate::registry::Snapshot) -> Vec<Value> {
+    let mut rows: Vec<Value> = reg
+        .issuer_twins()
+        .into_iter()
+        .filter_map(|(mint, twin)| {
+            let live = live_usdc_price(snap, &mint)?;
+            let twin_px = twin.price_usd.filter(|p| *p > 0.0)?;
+            let m_x = reg.ui_multipliers.get(&mint).map(|m| *m).unwrap_or(1.0);
+            let m_t = reg
+                .ui_multipliers
+                .get(&twin.mint)
+                .map(|m| *m)
+                .unwrap_or(1.0);
+            let cg_self = reg.cg_coins.get(&mint).and_then(|c| c.price_usd);
+            let sym = snap
+                .pools
+                .values()
+                .find(|p| p.token_mint == mint)
+                .map(|p| p.token_symbol().to_string())
+                .unwrap_or_default();
+            let per_share_gap = ((live / m_x) / (twin_px / m_t) - 1.0) * 1e4;
+            Some(json!({
+                "token": sym, "mint": mint,
+                "live_usdc": live, "multiplier": m_x,
+                "cg_price": cg_self,
+                "cg_vs_live_bps": cg_self.map(|c| (c / live - 1.0) * 1e4),
+                "twin_symbol": format!("{}on", twin.symbol.to_uppercase().strip_suffix("ON").unwrap_or(&twin.symbol)),
+                "twin_id": twin.id, "twin_mint": twin.mint,
+                "twin_cg_price": twin_px, "twin_multiplier": m_t,
+                "twin_volume_24h_usd": twin.volume_24h_usd,
+                "raw_gap_bps": (live / twin_px - 1.0) * 1e4,
+                "per_share_gap_bps": per_share_gap,
+                // same source and same lag on both sides: CoinGecko xStock vs CoinGecko twin
+                "cg_per_share_gap_bps": cg_self.map(|c| ((c / m_x) / (twin_px / m_t) - 1.0) * 1e4),
+            }))
+        })
+        .collect();
+    rows.sort_by(|a, b| {
+        b["per_share_gap_bps"]
+            .as_f64()
+            .unwrap_or(0.0)
+            .abs()
+            .total_cmp(&a["per_share_gap_bps"].as_f64().unwrap_or(0.0).abs())
+    });
+    rows
 }

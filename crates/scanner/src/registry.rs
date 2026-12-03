@@ -1,7 +1,7 @@
 //! Shared state: every pool we track, its CoinGecko metadata and its latest decoded
 //! on-chain state.
 
-use crate::coingecko::PoolInfo;
+use crate::coingecko::{CategoryCoin, PoolInfo};
 use crate::config::AssetClass;
 use crate::dex::{self, DecodedPool, DlmmBook, PoolKind, USDC};
 use crate::rpc::Rpc;
@@ -62,6 +62,11 @@ pub struct Registry {
     pub rate_pools: DashMap<String, String>,
     /// Meteora DLMM pool -> executable top of book + depth from its bin arrays
     pub dlmm_books: DashMap<String, DlmmBook>,
+    /// Token-2022 scaled-UI multiplier per mint (absent = plain token, multiplier 1)
+    pub ui_multipliers: DashMap<String, f64>,
+    /// Every coin seen in a CoinGecko category, by Solana mint (price is CoinGecko's
+    /// aggregate across all chains and venues). Used for the cross-issuer view.
+    pub cg_coins: DashMap<String, CategoryCoin>,
     /// bumps whenever the set of pools changes (websocket task resubscribes on change)
     pub generation: AtomicU64,
 }
@@ -154,6 +159,25 @@ impl Registry {
             }
         }
 
+        // Token-2022 scaled-UI multipliers: tracked tokens plus their other-issuer twins.
+        // Re-read every refresh because issuers schedule multiplier changes.
+        let twins = self.issuer_twins();
+        let mut mmints: Vec<String> = twins
+            .iter()
+            .flat_map(|(x, o)| [x.clone(), o.mint.clone()])
+            .collect();
+        mmints.sort();
+        mmints.dedup();
+        if !mmints.is_empty() {
+            let now = Utc::now().timestamp();
+            let (_, accts) = rpc.get_multiple(&mmints).await?;
+            for (m, a) in mmints.iter().zip(accts) {
+                if let Some(mult) = a.and_then(|a| dex::decode_scaled_ui_multiplier(&a.data, now)) {
+                    self.ui_multipliers.insert(m.clone(), mult);
+                }
+            }
+        }
+
         // Raydium CLMM fee configs
         let configs: Vec<String> = self
             .pools
@@ -212,8 +236,41 @@ impl Registry {
                     });
                 }
             }
-            Err(e) => tracing::warn!(pool = %addr, error = %e, "decode failed"),
+            Err(e) => tracing::warn!(pool = %addr, error = %format_args!("{e:#}"), "decode failed"),
         }
+    }
+
+    /// Tracked stock tokens paired with the same stock from another issuer, matched on the
+    /// underlying ticker: xStocks `NVDAx` <-> Ondo `NVDAon`. Returns (tracked mint, twin).
+    pub fn issuer_twins(&self) -> Vec<(String, CategoryCoin)> {
+        let mut by_underlying: HashMap<String, CategoryCoin> = HashMap::new();
+        for c in self.cg_coins.iter() {
+            if let Some(u) = c.symbol.to_lowercase().strip_suffix("on") {
+                if !u.is_empty() {
+                    let e = by_underlying
+                        .entry(u.to_string())
+                        .or_insert_with(|| c.clone());
+                    if c.volume_24h_usd > e.volume_24h_usd {
+                        *e = c.clone();
+                    }
+                }
+            }
+        }
+        let mut out: Vec<(String, CategoryCoin)> = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        for p in self.pools.iter() {
+            if p.role != Role::Asset
+                || p.class != AssetClass::Stock
+                || !seen.insert(p.token_mint.clone())
+            {
+                continue;
+            }
+            let sym = p.token_symbol().to_lowercase();
+            if let Some(twin) = sym.strip_suffix('x').and_then(|u| by_underlying.get(u)) {
+                out.push((p.token_mint.clone(), twin.clone()));
+            }
+        }
+        out
     }
 
     /// Refresh DLMM books: fetch the bin arrays around each live DLMM pool's active bin

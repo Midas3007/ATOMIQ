@@ -92,6 +92,14 @@
   </div>
 
   <section>
+    <h2>Cross-issuer gap <small>same stock, two issuers: xStocks' live Solana price vs CoinGecko's price for the Ondo token, per share</small></h2>
+    <div class="scroll"><table id="xiss"></table></div>
+    <div class="attr">Price data by <a href="https://www.coingecko.com" target="_blank" rel="noopener">CoinGecko</a> (Ondo tokens: aggregate across all chains) ·
+      xStocks price = median of live Solana pools · both tokens are Token-2022 with a scaled-UI multiplier (wallet balance = raw × multiplier = shares),
+      so each price is divided by its own multiplier, read on-chain · "live" mixes a live price with CoinGecko's slightly lagged one; "CG vs CG" compares like with like. A gap that shows in both means one issuer's token trades rich; Ondo liquidity on Solana is thin, so this is a premium signal, not an atomic arb</div>
+  </section>
+
+  <section>
     <h2>Universe <small>discovered from CoinGecko categories &amp; on-chain pools, ranked by 24h volume</small></h2>
     <div class="scroll"><table id="tokens"></table></div>
     <div class="attr">Price data by <a href="https://www.coingecko.com" target="_blank" rel="noopener">CoinGecko</a> ·
@@ -191,6 +199,18 @@ function sims(list) {
     }).join("");
 }
 
+function xiss(list) {
+  if (!list || !list.length) { $("xiss").innerHTML = `<tr><td class="empty">Matching xStocks to their Ondo twins…</td></tr>`; return; }
+  $("xiss").innerHTML = `<tr><th>stock</th><th class="r">xStock live (Solana)</th><th class="r">CoinGecko xStock</th><th class="r">multiplier</th>
+    <th>twin</th><th class="r">CoinGecko twin</th><th class="r">multiplier</th><th class="r">twin 24h vol</th><th class="r">raw gap bps</th><th class="r">per-share gap: live</th><th class="r">per-share gap: CG vs CG</th></tr>` +
+    list.map(r => `<tr><td><b>${esc(r.token)}</b></td><td class="r">${px(r.live_usdc)}</td>
+      <td class="r">${px(r.cg_price)} <span class="dim">${r.cg_vs_live_bps == null ? "" : (r.cg_vs_live_bps >= 0 ? "+" : "") + r.cg_vs_live_bps.toFixed(0)}</span></td>
+      <td class="r dim">${r.multiplier.toFixed(5)}</td>
+      <td><a href="https://www.coingecko.com/en/coins/${esc(r.twin_id)}" target="_blank" rel="noopener">${esc(r.twin_symbol)}</a></td>
+      <td class="r">${px(r.twin_cg_price)}</td><td class="r dim">${r.twin_multiplier.toFixed(5)}</td><td class="r">${big(r.twin_volume_24h_usd)}</td>
+      <td class="r dim">${r.raw_gap_bps.toFixed(1)}</td><td class="r">${bps(r.per_share_gap_bps)}</td><td class="r">${r.cg_per_share_gap_bps == null ? "–" : bps(r.cg_per_share_gap_bps)}</td></tr>`).join("");
+}
+
 function tokens(list) {
   if (!list.length) { $("tokens").innerHTML = `<tr><td class="empty">Discovering pools via CoinGecko…</td></tr>`; return; }
   $("tokens").innerHTML = `<tr><th>token</th><th>class</th><th class="r">pools</th><th class="r">live</th><th class="r">liquidity</th><th class="r">24h volume</th>
@@ -207,7 +227,7 @@ async function tick() {
     $("session").textContent = s.us_market_open ? "US market open" : "US market closed: stocks need a fatter edge";
     $("session").className = "pill " + (s.us_market_open ? "open" : "closed");
     $("updated").textContent = "updated " + new Date(s.now).toLocaleTimeString() + (s.started ? " · running " + ago(s.started).replace(" ago", "") : "");
-    kpis(s); opps(s.opportunities); verifs(s.verifications); sims(s.simulations); tokens(s.tokens);
+    kpis(s); opps(s.opportunities); verifs(s.verifications); sims(s.simulations); tokens(s.tokens); xiss(s.cross_issuer);
   } catch (e) {
     $("updated").textContent = "disconnected: is `longtail watch` running?";
   }

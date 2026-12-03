@@ -209,7 +209,7 @@ pub fn evaluate(
         } else {
             (None, None)
         };
-        let worth_it = est_profit_usd.map_or(true, |p| p >= cfg.thresholds.min_profit_usd);
+        let worth_it = est_profit_usd.is_none_or(|p| p >= cfg.thresholds.min_profit_usd);
         out.push(Opportunity {
             ts: Utc::now(),
             source,

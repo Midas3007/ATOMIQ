@@ -194,7 +194,7 @@ async fn poll_once(rpc: &Rpc, reg: &Registry) -> Result<()> {
         }
     }
     if let Err(e) = reg.refresh_dlmm_books(rpc).await {
-        tracing::warn!(error = %e, "DLMM bin arrays refresh failed");
+        tracing::warn!(error = %format_args!("{e:#}"), "DLMM bin arrays refresh failed");
     }
     Ok(())
 }
@@ -221,7 +221,7 @@ async fn watch(cfg: Config, rpc: Rpc, feed: Feed, dashboard_addr: Option<String>
             let cg = match CoinGecko::new(&cfg.coingecko) {
                 Ok(c) => c,
                 Err(e) => {
-                    tracing::error!(error = %e, "CoinGecko client");
+                    tracing::error!(error = %format_args!("{e:#}"), "CoinGecko client");
                     std::process::exit(1);
                 }
             };
@@ -231,10 +231,10 @@ async fn watch(cfg: Config, rpc: Rpc, feed: Feed, dashboard_addr: Option<String>
                     Ok(n) => {
                         tracing::info!(new_pools = n, total = reg.pools.len(), "discovery refresh")
                     }
-                    Err(e) => tracing::warn!(error = %e, "discovery failed"),
+                    Err(e) => tracing::warn!(error = %format_args!("{e:#}"), "discovery failed"),
                 }
                 if let Err(e) = reg.resolve_onchain(&rpc).await {
-                    tracing::warn!(error = %e, "on-chain resolve failed");
+                    tracing::warn!(error = %format_args!("{e:#}"), "on-chain resolve failed");
                 }
                 tokio::time::sleep(Duration::from_secs(cfg.coingecko.refresh_secs)).await;
             }
@@ -253,7 +253,9 @@ async fn watch(cfg: Config, rpc: Rpc, feed: Feed, dashboard_addr: Option<String>
                     tick.tick().await;
                     match reg.refresh_dlmm_books(&rpc).await {
                         Ok(()) => wake.notify_one(),
-                        Err(e) => tracing::warn!(error = %e, "DLMM bin arrays refresh failed"),
+                        Err(e) => {
+                            tracing::warn!(error = %format_args!("{e:#}"), "DLMM bin arrays refresh failed")
+                        }
                     }
                 }
             });
@@ -266,7 +268,7 @@ async fn watch(cfg: Config, rpc: Rpc, feed: Feed, dashboard_addr: Option<String>
                     tick.tick().await;
                     match poll_once(&rpc, &reg).await {
                         Ok(()) => wake.notify_one(),
-                        Err(e) => tracing::warn!(error = %e, "poll failed"),
+                        Err(e) => tracing::warn!(error = %format_args!("{e:#}"), "poll failed"),
                     }
                 }
             });
@@ -283,14 +285,14 @@ async fn watch(cfg: Config, rpc: Rpc, feed: Feed, dashboard_addr: Option<String>
             let jup = match jupiter::Jupiter::new(&cfg.execution) {
                 Ok(j) => j,
                 Err(e) => {
-                    tracing::error!(error = %e, "Jupiter client");
+                    tracing::error!(error = %format_args!("{e:#}"), "Jupiter client");
                     return;
                 }
             };
             let rpc = match rpc::Rpc::new(&cfg.rpc.http_url) {
                 Ok(r) => r,
                 Err(e) => {
-                    tracing::error!(error = %e, "RPC client");
+                    tracing::error!(error = %format_args!("{e:#}"), "RPC client");
                     return;
                 }
             };
@@ -305,7 +307,7 @@ async fn watch(cfg: Config, rpc: Rpc, feed: Feed, dashboard_addr: Option<String>
                         Some(x)
                     }
                     Err(e) => {
-                        tracing::warn!(error = %e, "executor unavailable; verifying only");
+                        tracing::warn!(error = %format_args!("{e:#}"), "executor unavailable; verifying only");
                         None
                     }
                 }
@@ -347,7 +349,7 @@ async fn watch(cfg: Config, rpc: Rpc, feed: Feed, dashboard_addr: Option<String>
                             let _ = append_line(&cfg.execution.simulated_jsonl, &line.to_string());
                         }
                         Err(e) => {
-                            tracing::warn!(token = %o.token, error = %e, "simulation failed to build")
+                            tracing::warn!(token = %o.token, error = %format_args!("{e:#}"), "simulation failed to build")
                         }
                     }
                 }
@@ -357,7 +359,7 @@ async fn watch(cfg: Config, rpc: Rpc, feed: Feed, dashboard_addr: Option<String>
                     .unwrap()
                     .verification(line.clone(), v.profitable);
                 if let Err(e) = append_line(&cfg.execution.verified_jsonl, &line.to_string()) {
-                    tracing::warn!(error = %e, "writing verified.jsonl");
+                    tracing::warn!(error = %format_args!("{e:#}"), "writing verified.jsonl");
                 }
             }
         });
@@ -484,7 +486,7 @@ fn print_pools(reg: &Registry) {
     });
     let snap = reg.snapshot();
     println!(
-        "{:<8} {:<5} {:<10} {:<8} {:<16} {:>12} {:>12} {:>14} {:>14}  {}",
+        "{:<8} {:<5} {:<10} {:<8} {:<16} {:>12} {:>12} {:>14} {:>14}  pool",
         "class",
         "role",
         "token",
@@ -493,8 +495,7 @@ fn print_pools(reg: &Registry) {
         "reserve $",
         "vol24h $",
         "cg px",
-        "live px",
-        "pool"
+        "live px"
     );
     for p in pools {
         let cg_px = p
