@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ATOMIQ · long-tail dislocation radar</title>
+<style>
+  :root {
+    --bg: #0b0d12; --panel: #12151c; --panel2: #171b24; --line: #232836;
+    --text: #e6e8ee; --muted: #8b93a7; --faint: #5b6378;
+    --green: #2ecc8f; --red: #ff6b6b; --amber: #f5b942; --blue: #6aa8ff; --violet: #b38cff;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 14px/1.45 Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
+  a { color: var(--blue); text-decoration: none; } a:hover { text-decoration: underline; }
+  .wrap { max-width: 1400px; margin: 0 auto; padding: 20px 24px 48px; }
+  header { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; margin-bottom: 18px; }
+  h1 { font-size: 20px; margin: 0; letter-spacing: .2px; }
+  h1 span { color: var(--muted); font-weight: 500; }
+  .pill { padding: 3px 10px; border-radius: 999px; font-size: 12px; border: 1px solid var(--line); color: var(--muted); }
+  .pill.open { color: var(--green); border-color: #1e5c45; } .pill.closed { color: var(--amber); border-color: #5c4a1e; }
+  .spacer { flex: 1; }
+  .updated { color: var(--faint); font-size: 12px; }
+  .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; margin-bottom: 18px; }
+  .kpi { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
+  .kpi .v { font-size: 22px; font-weight: 650; font-variant-numeric: tabular-nums; }
+  .kpi .l { color: var(--muted); font-size: 12px; margin-top: 2px; }
+  .kpi .s { color: var(--faint); font-size: 11px; margin-top: 4px; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  @media (max-width: 1000px) { .grid2 { grid-template-columns: 1fr; } }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; margin-bottom: 14px; overflow: hidden; }
+  section > h2 { font-size: 14px; margin: 0; padding: 12px 16px; border-bottom: 1px solid var(--line);
+                 display: flex; align-items: baseline; gap: 10px; }
+  section > h2 small { color: var(--muted); font-weight: 400; font-size: 12px; }
+  .scroll { max-height: 460px; overflow: auto; }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th, td { padding: 7px 12px; text-align: left; white-space: nowrap; border-bottom: 1px solid #1a1e29; }
+  th { color: var(--muted); font-weight: 500; font-size: 12px; position: sticky; top: 0; background: var(--panel2); z-index: 1; }
+  td.r, th.r { text-align: right; }
+  tr:hover td { background: #151925; }
+  .pos { color: var(--green); } .neg { color: var(--red); } .dim { color: var(--faint); } .warn { color: var(--amber); }
+  .badge { display: inline-block; padding: 1px 8px; border-radius: 6px; font-size: 11px; font-weight: 600; letter-spacing: .3px; }
+  .b-go { background: #123d2c; color: var(--green); } .b-no { background: #1d2230; color: var(--muted); }
+  .b-sus { background: #3d2f12; color: var(--amber); } .b-ok { background: #123d2c; color: var(--green); }
+  .b-rev { background: #2c1d33; color: var(--violet); } .b-err { background: #3d1616; color: var(--red); }
+  .cls { font-size: 11px; color: var(--muted); border: 1px solid var(--line); border-radius: 5px; padding: 0 6px; }
+  .chip { display: inline-block; font-size: 11px; color: var(--muted); background: var(--panel2); border: 1px solid var(--line);
+          border-radius: 5px; padding: 0 6px; margin-right: 4px; }
+  .chip.live { color: var(--text); border-color: #2b3550; }
+  .attr { padding: 8px 16px; font-size: 11.5px; color: var(--faint); border-top: 1px solid var(--line); }
+  .empty { padding: 18px 16px; color: var(--faint); }
+  .route { color: var(--muted); font-size: 12px; }
+  .explain { color: var(--muted); font-size: 13px; padding: 14px 16px; line-height: 1.6; }
+  .explain b { color: var(--text); font-weight: 600; }
+  .steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; padding: 14px 16px; }
+  .step { background: var(--panel2); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; font-size: 12.5px; color: var(--muted); }
+  .step b { display: block; color: var(--text); font-size: 13px; margin-bottom: 4px; }
+  footer { color: var(--faint); font-size: 12px; margin-top: 18px; }
+  code { background: var(--panel2); padding: 1px 5px; border-radius: 4px; font-size: 12px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>ATOMIQ <span>· long-tail dislocation radar for Solana tokenized stocks, FX &amp; alts</span></h1>
+    <span id="session" class="pill">…</span>
+    <div class="spacer"></div>
+    <span class="updated" id="updated">connecting…</span>
+  </header>
+
+  <div class="kpis" id="kpis"></div>
+
+  <section>
+    <h2>Live spread radar <small>cheapest vs richest venue per token, priced in USDC from on-chain pool state, net of decoded pool fees</small></h2>
+    <div class="scroll"><table id="opps"></table></div>
+    <div class="attr">On-chain data provided by <a href="https://www.geckoterminal.com" target="_blank" rel="noopener">GeckoTerminal</a> (pool discovery, liquidity, volume) ·
+      live prices decoded from Solana pool accounts · net = gross − pool fees; size/profit use a linear impact model on active liquidity (Raydium CLMM / Orca), "?" = depth unknown (Meteora DLMM)</div>
+  </section>
+
+  <div class="grid2">
+    <section>
+      <h2>Jupiter verification <small>every signal re-checked with real round-trip quotes</small></h2>
+      <div class="scroll"><table id="verifs"></table></div>
+      <div class="attr">USDC → token → USDC at a ladder of sizes, after Kamino flash fee and tx cost. Most mid-price signals die here, and that's the point.</div>
+    </section>
+    <section>
+      <h2>Atomic simulations <small>full flash-loan transaction run against live mainnet state</small></h2>
+      <div class="scroll"><table id="sims"></table></div>
+      <div class="attr">Kamino borrow → Jupiter leg 1 → leg 2 → Kamino repay → Jito tip, as one v0 transaction. Short round trips fail at the repay and revert entirely.</div>
+    </section>
+  </div>
+
+  <section>
+    <h2>Universe <small>discovered from CoinGecko categories &amp; on-chain pools, ranked by 24h volume</small></h2>
+    <div class="scroll"><table id="tokens"></table></div>
+    <div class="attr">Price data by <a href="https://www.coingecko.com" target="_blank" rel="noopener">CoinGecko</a> ·
+      on-chain data provided by <a href="https://www.geckoterminal.com" target="_blank" rel="noopener">GeckoTerminal</a> ·
+      "CG vs chain" = CoinGecko's indexed pool price vs the live decoded mid price. Gaps near the pool fee are expected (a traded price sits on one side of mid); larger gaps flag thin or lagging pools</div>
+  </section>
+
+  <section>
+    <h2>How a trade is decided</h2>
+    <div class="steps">
+      <div class="step"><b>1 · Discover</b>CoinGecko categories (xStocks, Ondo, pre-IPO) + symbols → canonical mints (by 24h volume, which defeats spoofed-liquidity copycats) → liquid pools.</div>
+      <div class="step"><b>2 · Watch</b>Raydium CLMM, Orca Whirlpool &amp; Meteora DLMM accounts decoded straight from Solana: price, fee, active liquidity.</div>
+      <div class="step"><b>3 · Signal</b>Fee-netted edge above the class threshold (stocks need more when US markets are closed).</div>
+      <div class="step"><b>4 · Verify</b>Jupiter round-trip quotes at real sizes. Thin pools and stale mids are rejected here.</div>
+      <div class="step"><b>5 · Simulate</b>One atomic tx with a Kamino flash loan; if the round trip is short, the repay fails and everything reverts.</div>
+    </div>
+  </section>
+
+  <footer>
+    Powered by <a href="https://www.coingecko.com/en/api/" target="_blank" rel="noopener">CoinGecko API</a> · Solana · Jupiter · Kamino · Jito.
+    Simulation mode: nothing is signed or sent. All numbers on this page are live pipeline output.
+  </footer>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const usd = (x, d = 0) => x == null || isNaN(x) ? "–" : "$" + Number(x).toLocaleString(undefined, {minimumFractionDigits: d, maximumFractionDigits: d});
+const big = (x) => x == null ? "–" : x >= 1e9 ? "$" + (x/1e9).toFixed(2) + "B" : x >= 1e6 ? "$" + (x/1e6).toFixed(2) + "M" : x >= 1e3 ? "$" + (x/1e3).toFixed(1) + "k" : "$" + x.toFixed(0);
+const px = (x) => x == null ? "–" : x >= 1 ? x.toFixed(4) : x.toPrecision(5);
+const bps = (x) => x == null ? "–" : `<span class="${x >= 0 ? "pos" : "neg"}">${x >= 0 ? "+" : ""}${x.toFixed(1)}</span>`;
+const ago = (t) => { if (!t) return ""; const s = (Date.now() - new Date(t)) / 1000; return s < 60 ? Math.round(s) + "s ago" : s < 3600 ? Math.round(s/60) + "m ago" : Math.round(s/3600) + "h ago"; };
+const short = (a) => a ? a.slice(0, 4) + "…" + a.slice(-4) : "";
+const solscan = (a, label) => `<a href="https://solscan.io/account/${esc(a)}" target="_blank" rel="noopener">${esc(label ?? short(a))}</a>`;
+
+function kpis(s) {
+  const st = s.stats, k = s.kamino;
+  const items = [
+    [st.tokens, "tokens tracked", `${st.pools} pools`],
+    [st.live_pools, "pools decoded live", "Raydium CLMM · Orca · Meteora"],
+    [st.signals_total, "signals", "fee-netted edge ≥ threshold"],
+    [`${st.verified_profitable}/${st.verified_total}`, "Jupiter-verified profitable", "real round-trip quotes"],
+    [`${st.simulated_success}/${st.simulated_total}`, "simulations succeeded", "atomic flash-loan tx"],
+    [k ? big(k.available_usdc) : "–", "Kamino USDC available", k ? `flash fee ${k.flash_fee_bps.toFixed(3)} bps` : "loading"],
+    [st.median_cg_vs_live_bps == null ? "–" : st.median_cg_vs_live_bps.toFixed(1) + " bps", "median |CoinGecko − chain|", "indexed price vs live mid"],
+  ];
+  $("kpis").innerHTML = items.map(([v, l, sub]) => `<div class="kpi"><div class="v">${esc(v)}</div><div class="l">${esc(l)}</div><div class="s">${esc(sub)}</div></div>`).join("");
+}
+
+function opps(list) {
+  if (!list.length) { $("opps").innerHTML = `<tr><td class="empty">Waiting for live pool state…</td></tr>`; return; }
+  $("opps").innerHTML = `<tr><th>token</th><th>class</th><th class="r">buy</th><th>buy venue</th><th class="r">sell</th><th>sell venue</th>
+    <th class="r">swaps</th><th class="r">gross bps</th><th class="r">fees bps</th><th class="r">net bps</th><th class="r">needs</th>
+    <th class="r">est size</th><th class="r">est profit</th><th>status</th></tr>` +
+    list.map(o => {
+      const st = o.suspect ? `<span class="badge b-sus">SUSPECT</span>` : o.actionable ? `<span class="badge b-go">SIGNAL</span>` : `<span class="badge b-no">below</span>`;
+      return `<tr><td><b>${esc(o.token)}</b></td><td><span class="cls">${esc(o.class)}</span></td>
+        <td class="r">${px(o.buy.price_usdc)}</td><td>${solscan(o.buy.pool, o.buy.dex + "/" + o.buy.quote)}</td>
+        <td class="r">${px(o.sell.price_usdc)}</td><td>${solscan(o.sell.pool, o.sell.dex + "/" + o.sell.quote)}</td>
+        <td class="r dim">${o.swaps}</td><td class="r">${o.gross_bps.toFixed(1)}</td><td class="r dim">${o.fee_bps.toFixed(1)}</td>
+        <td class="r">${bps(o.net_bps)}</td><td class="r dim">${o.min_net_bps.toFixed(0)}</td>
+        <td class="r">${o.net_bps <= 0 ? '<span class="dim">–</span>' : o.est_size_usd == null ? '<span class="dim">?</span>' : usd(o.est_size_usd)}</td>
+        <td class="r">${o.net_bps <= 0 ? '<span class="dim">–</span>' : o.est_profit_usd == null ? '<span class="dim">?</span>' : usd(o.est_profit_usd, 2)}</td><td>${st}</td></tr>`;
+    }).join("");
+}
+
+function verifs(list) {
+  if (!list.length) { $("verifs").innerHTML = `<tr><td class="empty">No signals verified yet. They appear here as soon as one crosses its threshold.</td></tr>`; return; }
+  $("verifs").innerHTML = `<tr><th>when</th><th>token</th><th>verdict</th><th class="r">best size</th><th class="r">best P&amp;L</th><th>route (leg 1 | leg 2)</th></tr>` +
+    list.map(x => {
+      const v = x.verification, b = v.best, sig = x.signal;
+      const verdict = v.error ? `<span class="badge b-err">ERROR</span>` : v.profitable ? `<span class="badge b-ok">PROFITABLE</span>` : `<span class="badge b-no">REJECTED</span>`;
+      return `<tr><td class="dim">${ago(x.ts)}</td><td><b>${esc(sig.token)}</b> <span class="dim">${bps(sig.net_bps)} sig</span></td><td>${verdict}</td>
+        <td class="r">${b ? usd(b.size_usd) : "–"}</td><td class="r ${b && b.profit_usd >= 0 ? "pos" : "neg"}">${b ? usd(b.profit_usd, 4) : "–"}</td>
+        <td class="route">${b ? esc(b.leg1_route.join(">")) + " | " + esc(b.leg2_route.join(">")) : esc(v.error || "")}</td></tr>`;
+    }).join("");
+}
+
+function humanErr(e) {
+  if (!e) return "";
+  if (/"InstructionError":\[\d+,\{"Custom":1\}\]/.test(e)) return "repay short → whole tx reverted";
+  if (/6024|0x1788/.test(e)) return "leg 1 delivered less than quoted → reverted";
+  if (/6001|0x1771/.test(e)) return "slippage exceeded → reverted";
+  return e.slice(0, 80);
+}
+
+function sims(list) {
+  if (!list.length) { $("sims").innerHTML = `<tr><td class="empty">Simulations run automatically for Jupiter-verified signals.</td></tr>`; return; }
+  $("sims").innerHTML = `<tr><th>when</th><th>token</th><th class="r">size</th><th class="r">quoted</th><th>result</th><th class="r">USDC Δ</th><th class="r">tx bytes</th><th class="r">CU</th></tr>` +
+    list.map(x => {
+      const r = x.sim;
+      const res = r.success ? `<span class="badge b-ok">SUCCESS</span>` : `<span class="badge b-rev">REVERTED</span> <span class="dim">${esc(humanErr(r.error))}</span>`;
+      return `<tr><td class="dim">${ago(x.ts)}</td><td><b>${esc(x.signal.token)}</b></td><td class="r">${usd(r.size_usd)}</td>
+        <td class="r">${usd(r.quoted_profit_usd, 4)}</td><td>${res}</td>
+        <td class="r ${r.usdc_delta >= 0 ? "pos" : "neg"}">${r.usdc_delta == null ? (r.success ? "–" : "$0 lost") : usd(r.usdc_delta, 4)}</td>
+        <td class="r ${r.fits ? "" : "warn"}">${r.tx_bytes}</td><td class="r dim">${r.units_consumed ?? "–"}</td></tr>`;
+    }).join("");
+}
+
+function tokens(list) {
+  if (!list.length) { $("tokens").innerHTML = `<tr><td class="empty">Discovering pools via CoinGecko…</td></tr>`; return; }
+  $("tokens").innerHTML = `<tr><th>token</th><th>class</th><th class="r">pools</th><th class="r">live</th><th class="r">liquidity</th><th class="r">24h volume</th>
+    <th class="r">best net bps</th><th>venues (CG vs chain bps)</th></tr>` +
+    list.map(t => `<tr><td><b>${esc(t.token)}</b> <span class="dim">${short(t.mint)}</span></td><td><span class="cls">${esc(t.class)}</span></td>
+      <td class="r">${t.pools}</td><td class="r">${t.live_pools}</td><td class="r">${big(t.reserve_usd)}</td><td class="r">${big(t.volume_24h_usd)}</td>
+      <td class="r">${t.best_net_bps == null ? '<span class="dim">–</span>' : bps(t.best_net_bps)}</td>
+      <td>${t.venues.slice(0, 6).map(v => `<span class="chip ${v.live ? "live" : ""}" title="${esc(v.pool)}">${esc(v.dex)}/${esc(v.quote)}${v.cg_vs_live_bps == null ? "" : " " + (v.cg_vs_live_bps >= 0 ? "+" : "") + v.cg_vs_live_bps.toFixed(0)}</span>`).join("")}</td></tr>`).join("");
+}
+
+async function tick() {
+  try {
+    const s = await (await fetch("/api/state")).json();
+    $("session").textContent = s.us_market_open ? "US market open" : "US market closed: stocks need a fatter edge";
+    $("session").className = "pill " + (s.us_market_open ? "open" : "closed");
+    $("updated").textContent = "updated " + new Date(s.now).toLocaleTimeString() + (s.started ? " · running " + ago(s.started).replace(" ago", "") : "");
+    kpis(s); opps(s.opportunities); verifs(s.verifications); sims(s.simulations); tokens(s.tokens);
+  } catch (e) {
+    $("updated").textContent = "disconnected: is `longtail watch` running?";
+  }
+}
+tick(); setInterval(tick, 2000);
+</script>
+</body>
+</html>

@@ -1,5 +1,6 @@
 mod coingecko;
 mod config;
+mod dashboard;
 mod dex;
 mod discovery;
 mod executor;
@@ -65,6 +66,11 @@ enum Cmd {
     Watch {
         #[arg(long, value_enum, default_value_t = Feed::Poll)]
         feed: Feed,
+        /// Address for the web dashboard
+        #[arg(long, default_value = "127.0.0.1:8787")]
+        dashboard: String,
+        #[arg(long)]
+        no_dashboard: bool,
     },
     /// Build the full flash-loan transaction for USDC -> token -> USDC and simulate it on mainnet
     Simulate {
@@ -166,7 +172,11 @@ async fn main() -> Result<()> {
             }
             Ok(())
         }
-        Cmd::Watch { feed } => watch(cfg, rpc, feed).await,
+        Cmd::Watch {
+            feed,
+            dashboard,
+            no_dashboard,
+        } => watch(cfg, rpc, feed, (!no_dashboard).then_some(dashboard)).await,
     }
 }
 
@@ -185,10 +195,15 @@ async fn poll_once(rpc: &Rpc, reg: &Registry) -> Result<()> {
     Ok(())
 }
 
-async fn watch(cfg: Config, rpc: Rpc, feed: Feed) -> Result<()> {
+async fn watch(cfg: Config, rpc: Rpc, feed: Feed, dashboard_addr: Option<String>) -> Result<()> {
     let cfg = Arc::new(cfg);
     let reg = Arc::new(Registry::default());
     let wake = Arc::new(Notify::new());
+    let dash: dashboard::SharedFeed = Default::default();
+    dash.lock().unwrap().started = Some(chrono::Utc::now());
+    if let Some(addr) = dashboard_addr {
+        tokio::spawn(dashboard::serve(addr, reg.clone(), cfg.clone(), dash.clone()));
+    }
 
     // Task A: CoinGecko discovery loop
     {
@@ -242,6 +257,7 @@ async fn watch(cfg: Config, rpc: Rpc, feed: Feed) -> Result<()> {
     let (verify_tx, mut verify_rx) = tokio::sync::mpsc::channel::<spread::Opportunity>(64);
     {
         let cfg = cfg.clone();
+        let dash = dash.clone();
         tokio::spawn(async move {
             let jup = match jupiter::Jupiter::new(&cfg.execution) {
                 Ok(j) => j,
@@ -259,7 +275,14 @@ async fn watch(cfg: Config, rpc: Rpc, feed: Feed) -> Result<()> {
             };
             let executor = if cfg.execution.simulate_verified {
                 match executor::Executor::new(&cfg.execution, &rpc, &jup).await {
-                    Ok(x) => Some(x),
+                    Ok(x) => {
+                        dash.lock().unwrap().kamino = Some(serde_json::json!({
+                            "reserve": x.reserve.address.to_string(),
+                            "available_usdc": x.reserve.available_raw as f64 / 1e6,
+                            "flash_fee_bps": x.reserve.flash_fee * 1e4,
+                        }));
+                        Some(x)
+                    }
                     Err(e) => {
                         tracing::warn!(error = %e, "executor unavailable; verifying only");
                         None
@@ -299,6 +322,7 @@ async fn watch(cfg: Config, rpc: Rpc, feed: Feed) -> Result<()> {
                                 delta = ?r.usdc_delta, error = ?r.error, "SIMULATED"
                             );
                             let line = serde_json::json!({"ts": chrono::Utc::now(), "signal": o, "sim": r});
+                            dash.lock().unwrap().simulation(line.clone(), r.success);
                             let _ = append_line(&cfg.execution.simulated_jsonl, &line.to_string());
                         }
                         Err(e) => {
@@ -308,6 +332,7 @@ async fn watch(cfg: Config, rpc: Rpc, feed: Feed) -> Result<()> {
                 }
                 let line =
                     serde_json::json!({"ts": chrono::Utc::now(), "signal": o, "verification": v});
+                dash.lock().unwrap().verification(line.clone(), v.profitable);
                 if let Err(e) = append_line(&cfg.execution.verified_jsonl, &line.to_string()) {
                     tracing::warn!(error = %e, "writing verified.jsonl");
                 }
@@ -324,7 +349,9 @@ async fn watch(cfg: Config, rpc: Rpc, feed: Feed) -> Result<()> {
             _ = wake.notified() => {
                 let open = market_hours::us_market_open(chrono::Utc::now());
                 let opps = spread::evaluate(&reg.snapshot(), &cfg, Source::Live, open);
-                sink.record(&opps)?;
+                for o in sink.record(&opps)? {
+                    dash.lock().unwrap().signal(serde_json::to_value(&o)?);
+                }
                 for o in opps.iter().filter(|o| o.actionable) {
                     let _ = verify_tx.try_send(o.clone()); // drop if verifier is busy
                 }

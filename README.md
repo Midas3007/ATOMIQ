@@ -30,6 +30,7 @@ export COINGECKO_API_KEY=...        # then set tier = "pro" in config.toml
 ./target/release/longtail discover              # list every pool in the universe
 ./target/release/longtail scan                  # one-shot: CoinGecko vs live on-chain spreads
 ./target/release/longtail watch                 # continuous; actionable spreads -> opportunities.jsonl
+                                                 #   + live dashboard at http://127.0.0.1:8787 (--no-dashboard to disable)
 ./target/release/longtail watch --feed ws       # push updates (use a Helius/QuickNode free ws URL)
 ./target/release/longtail verify-pool <ADDR>    # decode one pool, sanity-check the price
 ./target/release/longtail roundtrip <MINT>      # Jupiter USDC -> token -> USDC at a ladder of sizes

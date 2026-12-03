@@ -24,9 +24,9 @@ impl Sink {
 
     /// Appends actionable opportunities, deduped per (token, buy, sell) route unless
     /// the edge moved by more than 5 bps.
-    pub fn record(&mut self, opps: &[Opportunity]) -> Result<usize> {
+    pub fn record(&mut self, opps: &[Opportunity]) -> Result<Vec<Opportunity>> {
         let mut file = None;
-        let mut n = 0;
+        let mut recorded = Vec::new();
         for o in opps.iter().filter(|o| o.actionable) {
             let key = format!("{}:{}:{}", o.token_mint, o.buy.pool, o.sell.pool);
             if let Some((t, bps)) = self.last.get(&key) {
@@ -51,9 +51,9 @@ impl Sink {
                 sell = %format!("{}@{} {:.6}", o.sell.quote, o.sell.dex, o.sell.price_usdc),
                 "OPPORTUNITY"
             );
-            n += 1;
+            recorded.push(o.clone());
         }
-        Ok(n)
+        Ok(recorded)
     }
 }
 
