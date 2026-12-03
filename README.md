@@ -70,8 +70,9 @@ each live price is compared against.
 | `GET /coins/markets?category=ondo-tokenized-assets` (465 Solana tokens, prices only) | The **cross-issuer view**: CoinGecko's aggregate price for Ondo's token for each stock (NVDAon, TSLAon…), the reference each xStock is compared against |
 | `GET /coins/list?include_platform=true` | Coin id → Solana mint mapping for those category coins |
 | `GET /onchain/search/pools?network=solana` | Resolving symbols (USDT, PYUSD, JUP, JitoSOL…) to canonical mints. The mint with the most **24h volume** wins, which defeats copycat tokens that spoof liquidity |
-| `GET /onchain/networks/solana/tokens/{mint}/pools` | Every pool per token: DEX, quote token, reserve, 24h volume, prices. Filtered by liquidity and routable quote (USDC/USDT/SOL) |
+| `GET /onchain/networks/solana/tokens/{mint}/pools` | Every pool per token: DEX, quote token, reserve, 24h volume, swaps in the last hour, prices. Filtered by liquidity and routable quote (USDC/USDT/SOL) |
 | `GET /onchain/networks/solana/trending_pools` | Optional long-tail mode (off by default) |
+| `GET /onchain/networks/solana/pools/{pool}/trades` | When a signal fires: when each leg's pool last traded and how many trades in the past hour, shown next to Jupiter's verdict, so a gap on a pool nobody trades is easy to spot |
 | Pool `base/quote_token_price_usd`, `reserve_in_usd`, `volume_usd.h24` | The "CG vs chain" gap on the dashboard, liquidity filters, universe ranking |
 
 Discovery refreshes every 5 minutes (`refresh_secs`). Requests are rate-limited client-side and 429s back off.

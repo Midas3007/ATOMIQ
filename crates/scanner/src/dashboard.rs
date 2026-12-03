@@ -158,7 +158,7 @@ pub fn build_state(reg: &Registry, cfg: &Config, feed: &SharedFeed) -> Value {
             v.push(
                 json!({"dex": p.info.dex_id, "quote": p.quote_symbol(), "pool": p.info.address,
                           "reserve_usd": p.info.reserve_usd, "live": live_px.is_some(),
-                          "cg_vs_live_bps": gap_bps}),
+                          "cg_vs_live_bps": gap_bps, "tx_h1": p.info.tx_h1}),
             );
         }
     }

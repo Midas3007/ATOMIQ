@@ -260,6 +260,7 @@ mod tests {
             reserve_usd: reserve,
             volume_24h_usd: volume,
             created_at: None,
+            tx_h1: None,
         }
     }
 

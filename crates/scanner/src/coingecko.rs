@@ -30,6 +30,22 @@ pub struct PoolInfo {
     pub reserve_usd: f64,
     pub volume_24h_usd: f64,
     pub created_at: Option<DateTime<Utc>>,
+    /// Swaps in the last hour (buys + sells), from CoinGecko's pool `transactions.h1`.
+    pub tx_h1: Option<u64>,
+}
+
+/// Recent trading on one pool, from CoinGecko's on-chain trades endpoint (last 24 h).
+/// A pool that hasn't traded for a while has a stale price: the usual source of a
+/// mid-price "edge" that isn't really there.
+#[derive(Debug, Clone, Serialize)]
+pub struct PoolActivity {
+    pub pool: String,
+    pub last_trade_at: Option<DateTime<Utc>>,
+    pub trades_1h: usize,
+    pub trades_24h: usize,
+    pub last_trade_usd: Option<f64>,
+    /// The endpoint returns at most 300 trades: on a busy pool the counts are a floor.
+    pub capped: bool,
 }
 
 impl PoolInfo {
@@ -239,6 +255,31 @@ impl CoinGecko {
         Ok(out)
     }
 
+    /// Recent trades on one pool (CoinGecko returns up to 300 from the last 24 h).
+    pub async fn pool_activity(&self, pool: &str) -> Result<PoolActivity> {
+        let v = self
+            .get(&format!("/networks/{NETWORK}/pools/{pool}/trades"))
+            .await?;
+        let trades = v["data"].as_array().cloned().unwrap_or_default();
+        let ts: Vec<DateTime<Utc>> = trades
+            .iter()
+            .filter_map(|t| t["attributes"]["block_timestamp"].as_str())
+            .filter_map(|s| DateTime::parse_from_rfc3339(s).ok())
+            .map(|d| d.with_timezone(&Utc))
+            .collect();
+        let hour_ago = Utc::now() - chrono::Duration::hours(1);
+        Ok(PoolActivity {
+            pool: pool.to_string(),
+            last_trade_at: ts.iter().max().copied(),
+            trades_1h: ts.iter().filter(|t| **t >= hour_ago).count(),
+            trades_24h: ts.len(),
+            last_trade_usd: trades
+                .first()
+                .and_then(|t| num(&t["attributes"]["volume_in_usd"])),
+            capped: trades.len() >= 300,
+        })
+    }
+
     /// Free-text pool search (symbol, name or address).
     pub async fn search_pools(&self, query: &str) -> Result<Vec<PoolInfo>> {
         let q = urlencode(query);
@@ -358,6 +399,13 @@ pub fn parse_pools(v: &Value) -> Result<Vec<PoolInfo>> {
                 .as_str()
                 .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
                 .map(|d| d.with_timezone(&Utc)),
+            tx_h1: {
+                let h1 = &a["transactions"]["h1"];
+                match (h1["buys"].as_u64(), h1["sells"].as_u64()) {
+                    (None, None) => None,
+                    (b, s) => Some(b.unwrap_or(0) + s.unwrap_or(0)),
+                }
+            },
         });
     }
     Ok(out)

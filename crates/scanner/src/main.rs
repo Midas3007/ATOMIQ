@@ -296,6 +296,8 @@ async fn watch(cfg: Config, rpc: Rpc, feed: Feed, dashboard_addr: Option<String>
                     return;
                 }
             };
+            // CoinGecko trades endpoint: how recently each leg's pool actually traded
+            let cg_activity = CoinGecko::new(&cfg.coingecko).ok();
             let executor = if cfg.execution.simulate_verified {
                 match executor::Executor::new(&cfg.execution, &rpc, &jup).await {
                     Ok(x) => {
@@ -325,6 +327,15 @@ async fn watch(cfg: Config, rpc: Rpc, feed: Feed, dashboard_addr: Option<String>
                     continue;
                 }
                 last.insert(o.token_mint.clone(), std::time::Instant::now());
+                let mut activity = Vec::new();
+                if let Some(cg) = &cg_activity {
+                    for pool in [&o.buy.pool, &o.sell.pool] {
+                        match cg.pool_activity(pool).await {
+                            Ok(a) => activity.push(serde_json::to_value(a).unwrap_or_default()),
+                            Err(e) => tracing::debug!(%pool, error = %format_args!("{e:#}"), "pool activity"),
+                        }
+                    }
+                }
                 let v = jup
                     .verify(&cfg.execution, &o.token_mint, o.est_size_usd)
                     .await;
@@ -362,8 +373,7 @@ async fn watch(cfg: Config, rpc: Rpc, feed: Feed, dashboard_addr: Option<String>
                         }
                     }
                 }
-                let line =
-                    serde_json::json!({"ts": chrono::Utc::now(), "signal": o, "verification": v});
+                let line = serde_json::json!({"ts": chrono::Utc::now(), "signal": o, "verification": v, "activity": activity});
                 dash.lock()
                     .unwrap()
                     .verification(line.clone(), v.profitable);

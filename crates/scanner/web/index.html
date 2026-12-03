@@ -204,12 +204,13 @@ function opps(list) {
 
 function verifs(list) {
   if (!list.length) { $("verifs").innerHTML = `<tr><td class="empty">No signals verified yet. They appear here as soon as one crosses its threshold.</td></tr>`; return; }
-  $("verifs").innerHTML = `<tr><th>when</th><th>token</th><th>verdict</th><th class="r">best size</th><th class="r">best P&amp;L</th><th>route (leg 1 | leg 2)</th></tr>` +
+  $("verifs").innerHTML = `<tr><th>when</th><th>token</th><th>verdict</th><th class="r">best size</th><th class="r">best P&amp;L</th><th>last trade buy | sell pool</th><th>route (leg 1 | leg 2)</th></tr>` +
     list.map(x => {
       const v = x.verification, b = v.best, sig = x.signal;
       const verdict = v.error ? `<span class="badge b-err">ERROR</span>` : v.profitable ? `<span class="badge b-ok">PROFITABLE</span>` : `<span class="badge b-no">REJECTED</span>`;
       return `<tr><td class="dim">${ago(x.ts)}</td><td><b>${esc(sig.token)}</b> <span class="dim">${bps(sig.net_bps)} sig</span></td><td>${verdict}</td>
         <td class="r">${b ? usd(b.size_usd) : "–"}</td><td class="r ${b && b.profit_usd >= 0 ? "pos" : "neg"}">${b ? usd(b.profit_usd, 4) : "–"}</td>
+        <td class="dim" title="CoinGecko on-chain trades: last trade and trades in the past hour, buy pool | sell pool">${(x.activity || []).map(a => a.last_trade_at ? `${ago(a.last_trade_at)} (${a.trades_1h}${a.capped ? "+" : ""}/h)` : "no trades 24h").join(" | ") || "–"}</td>
         <td class="route">${b ? esc(b.leg1_route.join(">")) + " | " + esc(b.leg2_route.join(">")) : esc(v.error || "")}</td></tr>`;
     }).join("");
 }
@@ -277,7 +278,7 @@ function tokens(list) {
       <td class="r">${t.pools}</td><td class="r">${t.live_pools}</td><td class="r">${big(t.reserve_usd)}</td><td class="r">${big(t.volume_24h_usd)}</td>
       <td class="r">${t.best_net_bps == null ? '<span class="dim">–</span>' : bps(t.best_net_bps)}</td>
       <td>${flags(t)}</td>
-      <td>${t.venues.slice(0, 6).map(v => `<span class="chip ${v.live ? "live" : ""}" title="${esc(v.pool)}">${esc(v.dex)}/${esc(v.quote)}${v.cg_vs_live_bps == null ? "" : " " + (v.cg_vs_live_bps >= 0 ? "+" : "") + v.cg_vs_live_bps.toFixed(0)}</span>`).join("")}</td></tr>`).join("");
+      <td>${t.venues.slice(0, 6).map(v => `<span class="chip ${v.live ? "live" : ""}" title="${esc(v.pool)}">${esc(v.dex)}/${esc(v.quote)}${v.cg_vs_live_bps == null ? "" : " " + (v.cg_vs_live_bps >= 0 ? "+" : "") + v.cg_vs_live_bps.toFixed(0)}${v.tx_h1 == null ? "" : " · " + v.tx_h1 + "/h"}</span>`).join("")}</td></tr>`).join("");
 }
 
 async function tick() {
