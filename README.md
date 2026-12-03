@@ -79,7 +79,7 @@ Without a key the same on-chain endpoints are served from `api.geckoterminal.com
 
 ## How Solana is used
 
-* **Pool state, decoded directly:** Raydium CLMM, Orca Whirlpool and Meteora DLMM accounts are read with
+* **Pool state, decoded directly:** Raydium CLMM (and its byte-identical forks Byreal and PancakeSwap v3), Orca Whirlpool and Meteora DLMM accounts are read with
   `getMultipleAccounts` (or streamed with `accountSubscribe`) and decoded byte by byte into price, fee
   and active liquidity. Offsets are verified against mainnet fixtures in `crates/scanner/tests/fixtures`.
 * **Fees from chain, not guesses:** Whirlpool `fee_rate`, Raydium `AmmConfig.trade_fee_rate`, the DLMM base fee.
@@ -174,7 +174,7 @@ real size. Stablecoin round trips cost about 0.5 bps, so the flash-loan fee and 
 * CoinGecko's indexed pool prices differ from the live mid (the median gap is about 20 bps, often close to the pool fee,
   consistent with traded prices sitting on one side of mid). In testing, the CoinGecko spread across NVDAx pools looked
   like about 50 bps while the live on-chain spread was about 4 bps. That gap is why the live decoders exist.
-* Pools on unsupported programs (Raydium CPMM/AMM v4, Meteora DAMM, forks like Byreal) are
+* Pools on unsupported programs (Raydium CPMM/AMM v4, Meteora DAMM, Jupiter Lend AMM) are
   discovered and shown with CoinGecko prices only; the live engine skips them.
 * xStocks are Token-2022 tokens. Pool-vs-pool comparisons in raw units are unaffected by the
   scaled-UI-amount multiplier. Any USD-reference check must apply it.

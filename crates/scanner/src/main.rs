@@ -487,15 +487,7 @@ fn print_pools(reg: &Registry) {
     let snap = reg.snapshot();
     println!(
         "{:<8} {:<5} {:<10} {:<8} {:<16} {:>12} {:>12} {:>14} {:>14}  pool",
-        "class",
-        "role",
-        "token",
-        "quote",
-        "dex",
-        "reserve $",
-        "vol24h $",
-        "cg px",
-        "live px"
+        "class", "role", "token", "quote", "dex", "reserve $", "vol24h $", "cg px", "live px"
     );
     for p in pools {
         let cg_px = p

@@ -74,7 +74,9 @@ impl<'a> Discovery<'a> {
                             self.reg.cg_coins.insert(coin.mint.clone(), coin);
                         }
                     }
-                    Err(e) => tracing::warn!(category = %cat, error = %format_args!("{e:#}"), "reference category fetch failed"),
+                    Err(e) => {
+                        tracing::warn!(category = %cat, error = %format_args!("{e:#}"), "reference category fetch failed")
+                    }
                 }
             }
             if !group.categories.is_empty() {

@@ -17,6 +17,10 @@ use serde::Serialize;
 pub const RAYDIUM_CLMM: &str = "CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK";
 pub const ORCA_WHIRLPOOL: &str = "whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc";
 pub const METEORA_DLMM: &str = "LBUZKhRxPF3XUpBCjp4YzTKgLccjZhTSDM9YuVaPwxo";
+/// Raydium CLMM forks with byte-identical PoolState and AmmConfig layouts (same Anchor
+/// discriminators, 1,544-byte pool), verified on mainnet: Byreal and PancakeSwap v3 Solana.
+pub const BYREAL_CLMM: &str = "REALQqNEomY6cQGZJUGwywTBD2UmDT32rZcNnfxQ5N2";
+pub const PANCAKESWAP_V3: &str = "HpNfyc2Saw7RKkQd8nEL4khUcuPhQ7WwY1B2qjx8jxFq";
 
 pub const USDC: &str = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 pub const USDT: &str = "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB";
@@ -32,7 +36,7 @@ pub enum PoolKind {
 impl PoolKind {
     pub fn from_owner(owner: &str) -> Option<Self> {
         match owner {
-            RAYDIUM_CLMM => Some(Self::RaydiumClmm),
+            RAYDIUM_CLMM | BYREAL_CLMM | PANCAKESWAP_V3 => Some(Self::RaydiumClmm),
             ORCA_WHIRLPOOL => Some(Self::OrcaWhirlpool),
             METEORA_DLMM => Some(Self::MeteoraDlmm),
             _ => None,
@@ -468,5 +472,23 @@ mod tests {
         // plain SPL mint: no extension
         let (_, usdc) = fixture("mint_usdc");
         assert_eq!(decode_scaled_ui_multiplier(&usdc, 1_796_175_000), None);
+    }
+
+    #[test]
+    fn byreal_fork_decodes_as_raydium_clmm() {
+        let (_, data) = fixture("byreal_clmm_nvdax_usdc");
+        assert_eq!(
+            PoolKind::from_owner(BYREAL_CLMM),
+            Some(PoolKind::RaydiumClmm)
+        );
+        assert_eq!(
+            PoolKind::from_owner(PANCAKESWAP_V3),
+            Some(PoolKind::RaydiumClmm)
+        );
+        let d = decode(PoolKind::RaydiumClmm, &data).unwrap();
+        assert_eq!(d.mint_b, USDC);
+        let px = d.price_b_per_a(8, 6); // NVDAx 8 decimals, USDC 6
+        assert!((140.0..160.0).contains(&px), "{px}");
+        assert!(d.liquidity.unwrap() > 0 && d.fee_config.is_some());
     }
 }
