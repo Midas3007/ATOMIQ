@@ -5,7 +5,7 @@
 # "pro"    = hackathon Analyst key (export COINGECKO_API_KEY=...)  <- use this
 # "demo"   = free demo key
 # "public" = no key, GeckoTerminal endpoint, ~30 req/min (slow discovery, fine for a first try)
-tier = "public"
+tier = "pro"
 api_key_env = "COINGECKO_API_KEY"
 refresh_secs = 300
 min_request_gap_ms = 150
