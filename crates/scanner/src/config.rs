@@ -89,7 +89,7 @@ pub enum CgTier {
     Pro,
     /// Free demo key: api.coingecko.com
     Demo,
-    /// No key: api.geckoterminal.com (same on-chain schema, ~30 req/min)
+    /// No key: api.geckoterminal.com (same on-chain schema, ~10 req/min in practice)
     Public,
 }
 
@@ -262,7 +262,16 @@ impl Config {
     pub fn load(path: &Path) -> Result<Self> {
         let raw = std::fs::read_to_string(path)
             .with_context(|| format!("reading config {}", path.display()))?;
-        let cfg: Config = toml::from_str(&raw).context("parsing config")?;
+        let mut cfg: Config = toml::from_str(&raw).context("parsing config")?;
+        // COINGECKO_TIER=pro|demo|public (e.g. from .env) overrides config.toml, so a
+        // free Demo key works without editing the config.
+        if let Ok(t) = std::env::var("COINGECKO_TIER") {
+            if !t.trim().is_empty() {
+                cfg.coingecko.tier = toml::Value::String(t.trim().to_lowercase())
+                    .try_into()
+                    .with_context(|| format!("COINGECKO_TIER={t}: expected pro, demo or public"))?;
+            }
+        }
         Ok(cfg)
     }
 

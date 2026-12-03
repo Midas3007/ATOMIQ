@@ -31,7 +31,7 @@ Solana RPC (poll / ws) ──► decoders (Raydium CLMM · Orca Whirlpool · Met
 ## Quick start
 
 Needs Rust (https://rustup.rs). **No API keys required**: without keys ATOMIQ uses CoinGecko's keyless
-GeckoTerminal tier and Jupiter's keyless host. That mode is slower: the first discovery takes a few minutes
+GeckoTerminal tier and Jupiter's keyless host. That mode is slow: the first discovery takes 10–15 minutes
 because of the free rate limit, and the stock universe comes from a fixed symbol list instead of CoinGecko categories.
 
 ```bash
@@ -41,7 +41,9 @@ cargo build --release
 ./target/release/longtail watch # open http://127.0.0.1:8787
 ```
 
-With a CoinGecko key, set `tier = "pro"` (paid plans) or `tier = "demo"` (free Demo key) in `config.toml`.
+**Recommended:** a free CoinGecko Demo key (https://www.coingecko.com/en/api, about 2 minutes to get). Put it in
+`.env` with `COINGECKO_TIER=demo` and discovery takes about a minute instead of 10–15. Paid and hackathon keys use
+`COINGECKO_TIER=pro`, which is also the `config.toml` default.
 
 ```bash
 ./target/release/longtail discover              # list every pool in the universe (CoinGecko price vs live on-chain price)
@@ -105,6 +107,14 @@ Routes: two pools with the same quote (2 swaps), or a triangular route through a
 Every route is fee-netted using fees decoded on-chain (Whirlpool `fee_rate`, the DLMM base fee,
 Raydium `AmmConfig.trade_fee_rate`).
 
+**Meteora DLMM pricing.** Inside a DLMM bin the price is fixed, so the active bin's price is only
+executable if that bin holds both tokens. ATOMIQ reads the bin arrays around the active bin (PDA
+`["bin_array", pair, index]`, 70 bins each), finds the real bid bin (first with token Y) and ask bin
+(first with token X), prices the pool at their mid and charges the half-spread as a cost. Depth is the
+liquidity a 1% move crosses. Before this, a JUP/USDC pool with 2% bins and a one-sided active bin
+produced phantom 100–170 bps "edges" every few seconds (all rejected by Jupiter). After it, they're gone,
+and that pool's gap to CoinGecko's indexed price fell from +111 bps to +15 bps.
+
 ## Signal → verification pipeline
 
 1. **Scanner** flags a route when the fee-netted mid-price edge beats the class threshold, and for
@@ -139,7 +149,7 @@ real size. Stablecoin round trips cost about 0.5 bps, so the flash-loan fee and 
 
 ## Caveats
 
-* `net_bps` comes from **mid prices**, so it ignores price impact. Treat it as an upper bound. That's why
+* `net_bps` comes from **mid prices** (real bid/ask mid for DLMM), so it ignores price impact. Treat it as an upper bound. That's why
   nothing is acted on until Jupiter quotes at real sizes confirm it and the full transaction simulates.
 * Copycat tokens reuse symbols and can spoof `reserve_in_usd` (a fake EURC claimed $430M). Symbols resolve
   by 24h volume, but pin verified mints in `config.toml` (EURC already is).

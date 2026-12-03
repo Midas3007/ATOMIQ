@@ -72,10 +72,10 @@
   <div class="kpis" id="kpis"></div>
 
   <section>
-    <h2>Live spread radar <small>cheapest vs richest venue per token, priced in USDC from on-chain pool state, net of decoded pool fees</small></h2>
+    <h2>Live spread radar <small>cheapest vs richest venue per token, priced in USDC from on-chain pool state, net of on-chain costs</small></h2>
     <div class="scroll"><table id="opps"></table></div>
     <div class="attr">On-chain data provided by <a href="https://www.geckoterminal.com" target="_blank" rel="noopener">GeckoTerminal</a> (pool discovery, liquidity, volume) ·
-      live prices decoded from Solana pool accounts · net = gross − pool fees; size/profit use a linear impact model on active liquidity (Raydium CLMM / Orca), "?" = depth unknown (Meteora DLMM)</div>
+      live prices decoded from Solana pool accounts · costs = decoded swap fees + Meteora DLMM half-spread (real bid/ask bins from bin arrays) · net = gross − costs · size/profit: linear impact model on active liquidity (CLMM/Whirlpool) or bin liquidity (DLMM); "?" = depth unknown</div>
   </section>
 
   <div class="grid2">
@@ -144,7 +144,7 @@ function kpis(s) {
 function opps(list) {
   if (!list.length) { $("opps").innerHTML = `<tr><td class="empty">Waiting for live pool state…</td></tr>`; return; }
   $("opps").innerHTML = `<tr><th>token</th><th>class</th><th class="r">buy</th><th>buy venue</th><th class="r">sell</th><th>sell venue</th>
-    <th class="r">swaps</th><th class="r">gross bps</th><th class="r">fees bps</th><th class="r">net bps</th><th class="r">needs</th>
+    <th class="r">swaps</th><th class="r">gross bps</th><th class="r">costs bps</th><th class="r">net bps</th><th class="r">needs</th>
     <th class="r">est size</th><th class="r">est profit</th><th>status</th></tr>` +
     list.map(o => {
       const st = o.suspect ? `<span class="badge b-sus">SUSPECT</span>` : o.actionable ? `<span class="badge b-go">SIGNAL</span>` : `<span class="badge b-no">below</span>`;
