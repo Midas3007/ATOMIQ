@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <title>ATOMIQ mark</title>
+  <!-- three orbits (ry = 0.36 rx) at 0, 60, 120 degrees, gold nucleus (0.15 R), one electron per orbit -->
+  <defs>
+    <radialGradient id="n" cx="0.38" cy="0.35" r="0.75"><stop offset="0" stop-color="#fff6cf"/><stop offset="0.35" stop-color="#F3D77A"/><stop offset="0.8" stop-color="#D4AF37"/><stop offset="1" stop-color="#8a6d1c"/></radialGradient>
+    <radialGradient id="h"><stop offset="0" stop-color="#F3D77A" stop-opacity="0.35"/><stop offset="1" stop-color="#F3D77A" stop-opacity="0"/></radialGradient>
+    <radialGradient id="e"><stop offset="0" stop-color="#F3D77A"/><stop offset="0.25" stop-color="#F3D77A" stop-opacity="0.6"/><stop offset="1" stop-color="#F3D77A" stop-opacity="0"/></radialGradient>
+  </defs>
+  <g fill="none" stroke="#D4AF37" stroke-width="7"><ellipse cx="256" cy="256" rx="200" ry="72.00" transform="rotate(0 256 256)"/><ellipse cx="256" cy="256" rx="200" ry="72.00" transform="rotate(60 256 256)"/><ellipse cx="256" cy="256" rx="200" ry="72.00" transform="rotate(120 256 256)"/></g>
+  <circle cx="256" cy="256" r="96.0" fill="url(#h)"/>
+  <circle cx="256" cy="256" r="30.0" fill="url(#n)"/>
+  <circle cx="372.34" cy="314.57" r="32.00" fill="url(#e)"/><circle cx="372.34" cy="314.57" r="7.00" fill="#fffbe8"/><circle cx="150.42" cy="87.11" r="32.00" fill="url(#e)"/><circle cx="150.42" cy="87.11" r="7.00" fill="#fffbe8"/><circle cx="271.41" cy="360.41" r="32.00" fill="url(#e)"/><circle cx="271.41" cy="360.41" r="7.00" fill="#fffbe8"/>
+</svg>

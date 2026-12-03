@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/brand/atomiq-loop.gif" alt="ATOMIQ" width="600"></p>
+
 # ATOMIQ: long-tail atomic arbitrage on Solana
 
 A project for the **Long Tail: A Solana Hackathon** (CoinGecko API × Superteam, Dec 1–15, 2026),
@@ -40,6 +42,9 @@ cp .env.example .env            # optional: add COINGECKO_API_KEY / JUPITER_API_
 cargo build --release
 ./target/release/longtail watch # open http://127.0.0.1:8787
 ```
+
+Film: a 108-second explainer in 16:9 and 9:16, made in code with an original score ([docs/film](docs/film)).
+Logo files: [docs/brand](docs/brand).
 
 Demo video: see [docs/SUBMISSION.md](docs/SUBMISSION.md) for the link. The video is recorded from the live
 dashboard by [docs/demo/record_demo.js](docs/demo/record_demo.js), with captions read from live data.
