@@ -139,6 +139,12 @@ multipliers are 1.0053 and 1.0171, so per share the gap is about −5 bps. Ignor
 show a fake 1.2% premium. The dashboard shows the raw gap, the per-share gap against the live price,
 and a CoinGecko-vs-CoinGecko per-share gap (same source and lag on both sides).
 
+A premium is called only when both per-share measures agree (≥ 20 bps, same sign). Thin xStocks can have a
+CoinGecko price far from the live one (KOx: −224 bps), and then the panel says "sources disagree" rather than
+picking a side.
+
+![cross-issuer gap](docs/cross-issuer.png)
+
 ## Signal → verification pipeline
 
 1. **Scanner** flags a route when the fee-netted mid-price edge beats the class threshold, and for

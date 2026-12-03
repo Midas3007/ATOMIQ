@@ -96,7 +96,7 @@
     <div class="scroll"><table id="xiss"></table></div>
     <div class="attr">Price data by <a href="https://www.coingecko.com" target="_blank" rel="noopener">CoinGecko</a> (Ondo tokens: aggregate across all chains) ·
       xStocks price = median of live Solana pools · both tokens are Token-2022 with a scaled-UI multiplier (wallet balance = raw × multiplier = shares),
-      so each price is divided by its own multiplier, read on-chain · "live" mixes a live price with CoinGecko's slightly lagged one; "CG vs CG" compares like with like. A gap that shows in both means one issuer's token trades rich; Ondo liquidity on Solana is thin, so this is a premium signal, not an atomic arb</div>
+      so each price is divided by its own multiplier, read on-chain · "live" mixes a live price with CoinGecko's slightly lagged one; "CG vs CG" compares like with like. The verdict calls a premium only when both agree (≥ 20 bps, same sign); Ondo liquidity on Solana is thin, so this is a premium signal, not an atomic arb</div>
   </section>
 
   <section>
@@ -202,16 +202,28 @@ function sims(list) {
     }).join("");
 }
 
+// Call a premium only when the live and CoinGecko-vs-CoinGecko measures agree. Thin xStocks can
+// have a stale CoinGecko price, and then the two disagree: say so instead of picking one.
+function verdict(r) {
+  const a = r.per_share_gap_bps, b = r.cg_per_share_gap_bps, bar = 20;
+  if (b == null) return '<span class="dim">live only</span>';
+  if (Math.sign(a) === Math.sign(b) && Math.abs(a) >= bar && Math.abs(b) >= bar)
+    return a > 0 ? '<span class="badge b-sus">xStock rich</span>' : '<span class="badge b-ok">xStock cheap</span>';
+  const opposite = Math.sign(a) !== Math.sign(b) && Math.abs(a) >= bar && Math.abs(b) >= bar;
+  if (!opposite && Math.abs(a - b) <= 60) return '<span class="dim">in line</span>';
+  return `<span class="badge b-no" title="live and CoinGecko-vs-CoinGecko gaps point different ways (CoinGecko's xStock price is ${r.cg_vs_live_bps == null ? "?" : r.cg_vs_live_bps.toFixed(0)} bps off the live price)">sources disagree</span>`;
+}
+
 function xiss(list) {
   if (!list || !list.length) { $("xiss").innerHTML = `<tr><td class="empty">Matching xStocks to their Ondo twins…</td></tr>`; return; }
   $("xiss").innerHTML = `<tr><th>stock</th><th class="r">xStock live (Solana)</th><th class="r">CoinGecko xStock</th><th class="r">multiplier</th>
-    <th>twin</th><th class="r">CoinGecko twin</th><th class="r">multiplier</th><th class="r">twin 24h vol</th><th class="r">raw gap bps</th><th class="r">per-share gap: live</th><th class="r">per-share gap: CG vs CG</th></tr>` +
+    <th>twin</th><th class="r">CoinGecko twin</th><th class="r">multiplier</th><th class="r">twin 24h vol</th><th class="r">raw gap bps</th><th class="r">per-share gap: live</th><th class="r">per-share gap: CG vs CG</th><th>verdict</th></tr>` +
     list.map(r => `<tr><td><b>${esc(r.token)}</b></td><td class="r">${px(r.live_usdc)}</td>
       <td class="r">${px(r.cg_price)} <span class="dim">${r.cg_vs_live_bps == null ? "" : (r.cg_vs_live_bps >= 0 ? "+" : "") + r.cg_vs_live_bps.toFixed(0)}</span></td>
       <td class="r dim">${r.multiplier.toFixed(5)}</td>
       <td><a href="https://www.coingecko.com/en/coins/${esc(r.twin_id)}" target="_blank" rel="noopener">${esc(r.twin_symbol)}</a></td>
       <td class="r">${px(r.twin_cg_price)}</td><td class="r dim">${r.twin_multiplier.toFixed(5)}</td><td class="r">${big(r.twin_volume_24h_usd)}</td>
-      <td class="r dim">${r.raw_gap_bps.toFixed(1)}</td><td class="r">${bps(r.per_share_gap_bps)}</td><td class="r">${r.cg_per_share_gap_bps == null ? "–" : bps(r.cg_per_share_gap_bps)}</td></tr>`).join("");
+      <td class="r dim">${r.raw_gap_bps.toFixed(1)}</td><td class="r">${bps(r.per_share_gap_bps)}</td><td class="r">${r.cg_per_share_gap_bps == null ? "–" : bps(r.cg_per_share_gap_bps)}</td><td>${verdict(r)}</td></tr>`).join("");
 }
 
 // Token-2022 properties read from the mint: costs the pools don't show, and powers the issuer keeps.
