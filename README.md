@@ -66,8 +66,8 @@ each live price is compared against.
 
 | Endpoint | Used for |
 |---|---|
-| `GET /coins/markets?category=xstocks-ecosystem` (plus `ondo-tokenized-assets`, `tokenized-pre-ipo-stocks`) | The tokenized-stock universe (about 590 Solana tokens), ranked by 24h volume, top 60 kept |
-| `GET /coins/markets?category=ondo-tokenized-assets` prices | The **cross-issuer view**: CoinGecko's aggregate price for Ondo's token for each stock (NVDAon, TSLAon…), the reference each xStock is compared against |
+| `GET /coins/markets?category=xstocks-ecosystem` (plus `tokenized-pre-ipo-stocks`) | The tokenized-stock universe (about 120 Solana tokens), ranked by 24h volume, top 60 kept, then filtered to those with liquid Solana pools (about 30) |
+| `GET /coins/markets?category=ondo-tokenized-assets` (465 Solana tokens, prices only) | The **cross-issuer view**: CoinGecko's aggregate price for Ondo's token for each stock (NVDAon, TSLAon…), the reference each xStock is compared against |
 | `GET /coins/list?include_platform=true` | Coin id → Solana mint mapping for those category coins |
 | `GET /onchain/search/pools?network=solana` | Resolving symbols (USDT, PYUSD, JUP, JitoSOL…) to canonical mints. The mint with the most **24h volume** wins, which defeats copycat tokens that spoof liquidity |
 | `GET /onchain/networks/solana/tokens/{mint}/pools` | Every pool per token: DEX, quote token, reserve, 24h volume, prices. Filtered by liquidity and routable quote (USDC/USDT/SOL) |
@@ -99,7 +99,7 @@ Price and market data provided by [CoinGecko](https://www.coingecko.com/en/api/)
 
 | Class | Examples | Edge source | Default min net |
 |---|---|---|---|
-| `stock` | top 60 by volume from CoinGecko categories `xstocks-ecosystem`, `ondo-tokenized-assets`, `tokenized-pre-ipo-stocks` (~590 Solana tokens) | Fragmented liquidity across Raydium/Orca/Meteora; pools drift when US markets are closed | 20 bps (60 bps when the market is closed) |
+| `stock` | top 60 by volume from CoinGecko categories `xstocks-ecosystem` and `tokenized-pre-ipo-stocks`, about 30 with liquid Solana pools (Ondo's tokens are used as a price reference: their Solana pools are tiny) | Fragmented liquidity across Raydium/Orca/Meteora; pools drift when US markets are closed | 20 bps (60 bps when the market is closed) |
 | `fx` | EURC, USDT, PYUSD, USDG | Same stable on many pools, and EURC/USDC vs EURC/SOL triangles. Edges are small but frequent and carry low inventory risk | 4 bps |
 | `alt` | JUP, BONK, WIF, JitoSOL, mSOL | Volatile tokens and LST/SOL pools lag one another during fast moves | 25 bps |
 | `longtail` | CoinGecko trending pools (opt-in) | New pools are the most mispriced and also the most dangerous (scams, transfer taxes) | 80 bps |

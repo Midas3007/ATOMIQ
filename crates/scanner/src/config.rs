@@ -213,6 +213,10 @@ pub struct UniverseGroup {
     /// so the scanner still covers the main tokenized stocks without an API key.
     #[serde(default)]
     pub fallback_symbols: Vec<String>,
+    /// Categories loaded for their CoinGecko prices only (cross-issuer reference), without
+    /// pool discovery: e.g. Ondo, whose volume is mostly on other chains.
+    #[serde(default)]
+    pub reference_categories: Vec<String>,
     /// How many coins to take from `categories` (highest volume first).
     #[serde(default = "default_top_n")]
     pub top_n: usize,

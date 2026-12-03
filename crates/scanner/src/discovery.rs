@@ -66,6 +66,17 @@ impl<'a> Discovery<'a> {
                 targets.push((group.class, m.clone()));
             }
             let mut symbols: Vec<&String> = group.symbols.iter().collect();
+            for cat in &group.reference_categories {
+                match self.cg.category_solana_coins(cat).await {
+                    Ok(c) => {
+                        tracing::info!(category = %cat, solana_coins = c.len(), "reference category loaded");
+                        for coin in c {
+                            self.reg.cg_coins.insert(coin.mint.clone(), coin);
+                        }
+                    }
+                    Err(e) => tracing::warn!(category = %cat, error = %format_args!("{e:#}"), "reference category fetch failed"),
+                }
+            }
             if !group.categories.is_empty() {
                 let mut coins = Vec::new();
                 let mut loaded = 0;

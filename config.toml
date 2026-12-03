@@ -39,7 +39,9 @@ max_trade_usd = 25000
 # xStocks (Backed) ~108 on Solana, Ondo Global Markets ~465, pre-IPO tokens ~14.
 [[universe]]
 class = "stock"
-categories = ["xstocks-ecosystem", "ondo-tokenized-assets", "tokenized-pre-ipo-stocks"]
+categories = ["xstocks-ecosystem", "tokenized-pre-ipo-stocks"]
+# Prices only (cross-issuer view): Ondo's volume is mostly on other chains and its Solana pools are tiny.
+reference_categories = ["ondo-tokenized-assets"]
 top_n = 60
 min_coin_volume_usd = 50000
 # Used only without an API key (categories need one). Resolved by on-chain pool search,
