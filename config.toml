@@ -1,0 +1,59 @@
+# longtail scanner config. Copy to config.local.toml for private tweaks (gitignored)
+# and run with `--config config.local.toml`.
+
+[coingecko]
+# "pro"    = hackathon Analyst key (export COINGECKO_API_KEY=...)  <- use this
+# "demo"   = free demo key
+# "public" = no key, GeckoTerminal endpoint, ~30 req/min (slow discovery, fine for a first try)
+tier = "public"
+api_key_env = "COINGECKO_API_KEY"
+refresh_secs = 300
+min_request_gap_ms = 150
+
+[rpc]
+# Free public RPC works for `scan`/`watch --feed poll`, but it's rate-limited.
+# Swap in a free Helius / QuickNode / Triton URL for `watch --feed ws`.
+http_url = "https://api.mainnet-beta.solana.com"
+ws_url = "wss://api.mainnet-beta.solana.com"
+poll_ms = 2000
+
+[filters]
+min_reserve_usd = 15000
+min_volume_24h_usd = 2000
+max_pools_per_token = 6
+# Routes always go through USDC, USDT or SOL; add other liquid quote mints here if needed.
+extra_quote_mints = []
+
+# Minimum NET edge after pool fees (bps), before price impact / tip / priority fee.
+[thresholds]
+stock_min_net_bps = 20
+stock_closed_min_net_bps = 60   # US market closed: pools drift on stale info
+fx_min_net_bps = 4              # stables: tiny but frequent edges, low inventory risk
+alt_min_net_bps = 25
+longtail_min_net_bps = 80       # trending/new tokens: scams, transfer taxes, thin books
+
+# ---- Tokenized equities (hackathon theme) ----
+[[universe]]
+class = "stock"
+symbols = ["NVDAx", "TSLAx", "AAPLx", "SPYx", "QQQx", "MSTRx", "COINx", "GOOGLx", "METAx", "AMZNx", "HOODx", "CRCLx"]
+
+# ---- FX / stablecoins: same-asset pools across venues + cross-quote triangles ----
+[[universe]]
+class = "fx"
+symbols = ["EURC", "USDT", "PYUSD", "USDG"]
+
+# ---- Liquid alts + liquid staking tokens (LST vs SOL pools misprice regularly) ----
+[[universe]]
+class = "alt"
+symbols = ["JUP", "BONK", "WIF", "JTO", "PYTH", "RAY", "JitoSOL", "mSOL", "JupSOL"]
+
+# ---- Trending long tail from CoinGecko (off by default: high risk) ----
+[trending]
+enabled = false
+min_reserve_usd = 75000
+min_age_hours = 48
+max_tokens = 8
+
+[output]
+opportunities_jsonl = "opportunities.jsonl"
+dedupe_secs = 30

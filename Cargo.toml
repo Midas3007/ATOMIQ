@@ -1,0 +1,14 @@
+[workspace]
+resolver = "2"
+members = ["crates/scanner"]
+# Planned members (see README roadmap):
+#   crates/executor  - Jupiter quotes + Kamino flash loan + Jito bundle builder
+#   programs/guard   - optional Pinocchio profit-guard program
+
+[workspace.package]
+edition = "2021"
+license = "MIT"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
