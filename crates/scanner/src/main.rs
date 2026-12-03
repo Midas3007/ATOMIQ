@@ -386,6 +386,22 @@ async fn watch(cfg: Config, rpc: Rpc, feed: Feed, dashboard_addr: Option<String>
                 // Hold back tokens Jupiter just rejected (unless the edge grew materially).
                 let fresh: Vec<spread::Opportunity> = {
                     let mut d = dash.lock().unwrap();
+                    d.evaluations += 1;
+                    d.route_checks += opps.len() as u64;
+                    d.above_threshold += opps.iter().filter(|o| o.actionable).count() as u64;
+                    // closest call: highest net edge relative to its class bar, among routes
+                    // big enough to matter (an edge only $2 deep isn't a near miss)
+                    let min_profit = cfg.thresholds.min_profit_usd;
+                    if let Some(best) = opps
+                        .iter()
+                        .filter(|o| !o.suspect && o.est_profit_usd.is_none_or(|p| p >= min_profit))
+                        .max_by(|a, b| (a.net_bps - a.min_net_bps).total_cmp(&(b.net_bps - b.min_net_bps)))
+                    {
+                        let margin = best.net_bps - best.min_net_bps;
+                        if d.closest.as_ref().is_none_or(|(_, m)| margin > *m) {
+                            d.closest = Some((serde_json::to_value(best)?, margin));
+                        }
+                    }
                     opps.iter()
                         .filter(|o| o.actionable)
                         .filter(|o| {

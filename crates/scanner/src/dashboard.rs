@@ -30,6 +30,14 @@ pub struct Feed {
     /// token mint -> (when Jupiter rejected it, signal net bps at that time)
     pub rejected: std::collections::HashMap<String, (DateTime<Utc>, f64)>,
     pub suppressed_total: u64,
+    /// spread evaluations run (one per pool-state update batch)
+    pub evaluations: u64,
+    /// best route per token, summed over evaluations
+    pub route_checks: u64,
+    /// of those, routes whose fee-netted edge beat the class threshold
+    pub above_threshold: u64,
+    /// best fee-netted edge seen since start, relative to its class bar: (route, margin bps)
+    pub closest: Option<(Value, f64)>,
 }
 
 impl Feed {
@@ -193,6 +201,10 @@ pub fn build_state(reg: &Registry, cfg: &Config, feed: &SharedFeed) -> Value {
             "simulated_total": f.simulated_total,
             "simulated_success": f.simulated_success,
             "suppressed_total": f.suppressed_total,
+            "evaluations": f.evaluations,
+            "route_checks": f.route_checks,
+            "above_threshold": f.above_threshold,
+            "closest": f.closest.as_ref().map(|(o, margin)| json!({"route": o, "margin_bps": margin})),
             "median_cg_vs_live_bps": median_gap,
         },
         "thresholds": {

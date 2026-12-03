@@ -56,6 +56,12 @@
   .steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; padding: 14px 16px; }
   .step { background: var(--panel2); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; font-size: 12.5px; color: var(--muted); }
   .step b { display: block; color: var(--text); font-size: 13px; margin-bottom: 4px; }
+  .funnel { display: flex; gap: 6px; padding: 14px 16px; overflow-x: auto; }
+  .stage { flex: 1 1 0; min-width: 118px; background: var(--panel2); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; position: relative; }
+  .stage .n { font-size: 20px; font-weight: 650; font-variant-numeric: tabular-nums; }
+  .stage .t { color: var(--muted); font-size: 12px; margin-top: 2px; }
+  .stage .why { color: var(--faint); font-size: 11px; margin-top: 4px; }
+  .stage:not(:last-child)::after { content: "›"; position: absolute; right: -10px; top: 50%; transform: translateY(-50%); color: var(--faint); font-size: 16px; }
   footer { color: var(--faint); font-size: 12px; margin-top: 18px; }
   code { background: var(--panel2); padding: 1px 5px; border-radius: 4px; font-size: 12px; }
 </style>
@@ -70,6 +76,12 @@
   </header>
 
   <div class="kpis" id="kpis"></div>
+
+  <section>
+    <h2>Pipeline funnel <small>everything the bot looked at since it started, and where each candidate stopped</small></h2>
+    <div class="funnel" id="funnel"></div>
+    <div class="attr" id="closest"></div>
+  </section>
 
   <section>
     <h2>Live spread radar <small>cheapest vs richest venue per token, priced in USDC from on-chain pool state, net of on-chain costs</small></h2>
@@ -147,6 +159,27 @@ function kpis(s) {
     [st.median_cg_vs_live_bps == null ? "–" : st.median_cg_vs_live_bps.toFixed(1) + " bps", "median |CoinGecko − chain|", "indexed price vs live mid"],
   ];
   $("kpis").innerHTML = items.map(([v, l, sub]) => `<div class="kpi"><div class="v">${esc(v)}</div><div class="l">${esc(l)}</div><div class="s">${esc(sub)}</div></div>`).join("");
+}
+
+function funnel(s) {
+  const st = s.stats, n = (x) => Number(x || 0).toLocaleString();
+  const stages = [
+    [st.evaluations, "evaluations", "one per batch of pool updates"],
+    [st.route_checks, "route checks", "best cross-venue route per token, all costs netted"],
+    [st.above_threshold, "beat threshold", "fee-netted edge ≥ the class bar"],
+    [st.suppressed_total, "held back", "Jupiter already rejected that token"],
+    [st.signals_total, "new signals", "deduplicated per route"],
+    [st.verified_total, "Jupiter-checked", "real round-trip quotes at real sizes"],
+    [st.verified_profitable, "profitable on Jupiter", "after flash fee and tx cost"],
+    [st.simulated_total, "simulated", "full flash-loan tx on mainnet state"],
+    [st.simulated_success, "simulation succeeded", "repay covered, tip paid"],
+    [0, "sent", "simulation mode: nothing is signed"],
+  ];
+  const c = st.closest;
+  $("closest").innerHTML = c ? `Closest call since start: <b>${esc(c.route.token)}</b> ${esc(c.route.buy.dex)}/${esc(c.route.buy.quote)} → ${esc(c.route.sell.dex)}/${esc(c.route.sell.quote)},
+    net ${bps(c.route.net_bps)} bps against a ${c.route.min_net_bps.toFixed(0)} bps bar (${c.margin_bps >= 0 ? "cleared by" : "short by"} ${Math.abs(c.margin_bps).toFixed(1)} bps)${c.route.est_size_usd == null ? "" : `, ~${usd(c.route.est_size_usd)} tradable`}, ${ago(c.route.ts)}.
+    Only routes deep enough to clear the minimum profit count; wider edges on pools a few dollars deep don't.` : "";
+  $("funnel").innerHTML = stages.map(([v, t, why]) => `<div class="stage"><div class="n">${n(v)}</div><div class="t">${esc(t)}</div><div class="why">${esc(why)}</div></div>`).join("");
 }
 
 function opps(list) {
@@ -253,7 +286,7 @@ async function tick() {
     $("session").textContent = s.us_market_open ? "US market open" : "US market closed: stocks need a fatter edge";
     $("session").className = "pill " + (s.us_market_open ? "open" : "closed");
     $("updated").textContent = "updated " + new Date(s.now).toLocaleTimeString() + (s.started ? " · running " + ago(s.started).replace(" ago", "") : "");
-    kpis(s); opps(s.opportunities); verifs(s.verifications); sims(s.simulations); tokens(s.tokens); xiss(s.cross_issuer);
+    kpis(s); funnel(s); opps(s.opportunities); verifs(s.verifications); sims(s.simulations); tokens(s.tokens); xiss(s.cross_issuer);
   } catch (e) {
     $("updated").textContent = "disconnected: is `longtail watch` running?";
   }
