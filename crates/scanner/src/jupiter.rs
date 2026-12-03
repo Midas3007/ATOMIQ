@@ -31,7 +31,6 @@ pub struct Quote {
     pub route: Vec<String>,
     /// full Jupiter response, needed later to request swap instructions
     #[serde(skip)]
-    #[allow(dead_code)] // used by the executor to request swap instructions
     pub raw: Value,
 }
 
@@ -80,6 +79,24 @@ impl Jupiter {
             }
         }
         *last = Some(Instant::now());
+    }
+
+    pub async fn post(&self, path: &str, body: &Value) -> Result<Value> {
+        self.throttle().await;
+        let mut req = self.http.post(format!("{}{path}", self.base)).json(body);
+        if let Some(k) = &self.key {
+            req = req.header("x-api-key", k);
+        }
+        let resp = req
+            .send()
+            .await
+            .with_context(|| format!("Jupiter POST {path}"))?;
+        let status = resp.status();
+        let v: Value = resp.json().await.context("Jupiter JSON")?;
+        if !status.is_success() {
+            bail!("Jupiter {status} on {path}: {v}");
+        }
+        Ok(v)
     }
 
     pub async fn quote(

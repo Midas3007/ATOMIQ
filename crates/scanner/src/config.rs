@@ -27,6 +27,8 @@ pub struct ExecutionConfig {
     pub jupiter_key_env: String,
     pub jupiter_min_gap_ms: u64,
     pub slippage_bps: u32,
+    /// Leg 2 sells leg 1's quoted output minus this (absorbs per-slot repricing).
+    pub leg2_haircut_bps: f64,
     /// Both legs + flash loan + tip must fit one transaction: keep routes small.
     pub max_accounts_per_leg: u32,
     /// Kamino flash-loan fee (bps). Set per reserve on-chain; verify before going live.
@@ -38,6 +40,19 @@ pub struct ExecutionConfig {
     pub verified_jsonl: String,
     /// Don't re-verify the same token more often than this.
     pub verify_cooldown_secs: u64,
+    /// Kamino main-market USDC reserve (flash-loan source).
+    pub kamino_usdc_reserve: String,
+    /// Bot wallet public key. If it holds < 0.01 SOL, simulations run as a funded
+    /// mainnet account instead (nothing is signed or sent).
+    pub wallet: Option<String>,
+    /// Optional funded account to impersonate in simulations (auto-discovered if empty).
+    pub sim_payer: Option<String>,
+    pub compute_unit_limit: u32,
+    pub compute_unit_price_micro_lamports: u64,
+    pub tip_lamports: u64,
+    /// Automatically simulate signals that Jupiter verifies as profitable (watch mode).
+    pub simulate_verified: bool,
+    pub simulated_jsonl: String,
 }
 
 impl Default for ExecutionConfig {
@@ -47,13 +62,22 @@ impl Default for ExecutionConfig {
             jupiter_key_env: "JUPITER_API_KEY".into(),
             jupiter_min_gap_ms: 1_100,
             slippage_bps: 30,
+            leg2_haircut_bps: 2.0,
             max_accounts_per_leg: 24,
-            flash_fee_bps: 1.0,
+            flash_fee_bps: 0.1,
             tx_cost_usd: 0.05,
             ladder_usd: vec![100.0, 500.0, 2_000.0, 10_000.0],
             max_trade_usd: 25_000.0,
             verified_jsonl: "verified.jsonl".into(),
             verify_cooldown_secs: 60,
+            kamino_usdc_reserve: "D6q6wuQSrifJKZYpR1M8R4YawnLDtDsMmWM1NbBmgJ59".into(),
+            wallet: None,
+            sim_payer: None,
+            compute_unit_limit: 1_400_000,
+            compute_unit_price_micro_lamports: 10_000,
+            tip_lamports: 10_000,
+            simulate_verified: true,
+            simulated_jsonl: "simulated.jsonl".into(),
         }
     }
 }

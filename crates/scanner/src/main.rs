@@ -2,6 +2,7 @@ mod coingecko;
 mod config;
 mod dex;
 mod discovery;
+mod executor;
 mod jupiter;
 mod market_hours;
 mod output;
@@ -65,6 +66,16 @@ enum Cmd {
         #[arg(long, value_enum, default_value_t = Feed::Poll)]
         feed: Feed,
     },
+    /// Build the full flash-loan transaction for USDC -> token -> USDC and simulate it on mainnet
+    Simulate {
+        mint: String,
+        #[arg(long, default_value_t = 100.0)]
+        size: f64,
+        /// Test mode: simulate as an account that already holds USDC, so even a losing
+        /// round trip can repay and the full success path (repay + tip) is exercised
+        #[arg(long)]
+        with_usdc_buffer: bool,
+    },
     /// Decode one pool account and print what the scanner sees (sanity-check offsets)
     VerifyPool { address: String },
 }
@@ -91,6 +102,22 @@ async fn main() -> Result<()> {
             Discovery::new(&cfg, &cg, &reg).refresh().await?;
             reg.resolve_onchain(&rpc).await?;
             print_pools(&reg);
+            Ok(())
+        }
+        Cmd::Simulate {
+            mint,
+            size,
+            with_usdc_buffer,
+        } => {
+            let jup = jupiter::Jupiter::new(&cfg.execution)?;
+            let ex = executor::Executor::new(&cfg.execution, &rpc, &jup).await?;
+            println!(
+                "Kamino USDC reserve: {} USDC available, flash fee {:.3} bps",
+                ex.reserve.available_raw / 1_000_000,
+                ex.reserve.flash_fee * 1e4
+            );
+            let r = ex.simulate(&mint, size, with_usdc_buffer).await?;
+            print_sim(&r);
             Ok(())
         }
         Cmd::Roundtrip { mint, sizes } => {
@@ -223,6 +250,24 @@ async fn watch(cfg: Config, rpc: Rpc, feed: Feed) -> Result<()> {
                     return;
                 }
             };
+            let rpc = match rpc::Rpc::new(&cfg.rpc.http_url) {
+                Ok(r) => r,
+                Err(e) => {
+                    tracing::error!(error = %e, "RPC client");
+                    return;
+                }
+            };
+            let executor = if cfg.execution.simulate_verified {
+                match executor::Executor::new(&cfg.execution, &rpc, &jup).await {
+                    Ok(x) => Some(x),
+                    Err(e) => {
+                        tracing::warn!(error = %e, "executor unavailable; verifying only");
+                        None
+                    }
+                }
+            } else {
+                None
+            };
             let mut last: std::collections::HashMap<String, std::time::Instant> =
                 Default::default();
             let cooldown = Duration::from_secs(cfg.execution.verify_cooldown_secs);
@@ -242,6 +287,24 @@ async fn watch(cfg: Config, rpc: Rpc, feed: Feed) -> Result<()> {
                     tracing::info!(token = %o.token, profit_usd = format!("{best:.4}"), "VERIFIED by Jupiter");
                 } else {
                     tracing::info!(token = %o.token, best_profit_usd = format!("{best:.4}"), "rejected by Jupiter");
+                }
+                if let (true, Some(ex), Some(b)) =
+                    (v.profitable, executor.as_ref(), v.best.as_ref())
+                {
+                    match ex.simulate(&o.token_mint, b.size_usd, false).await {
+                        Ok(r) => {
+                            tracing::info!(
+                                token = %o.token, success = r.success,
+                                quoted = format!("{:.4}", r.quoted_profit_usd),
+                                delta = ?r.usdc_delta, error = ?r.error, "SIMULATED"
+                            );
+                            let line = serde_json::json!({"ts": chrono::Utc::now(), "signal": o, "sim": r});
+                            let _ = append_line(&cfg.execution.simulated_jsonl, &line.to_string());
+                        }
+                        Err(e) => {
+                            tracing::warn!(token = %o.token, error = %e, "simulation failed to build")
+                        }
+                    }
                 }
                 let line =
                     serde_json::json!({"ts": chrono::Utc::now(), "signal": o, "verification": v});
@@ -284,6 +347,49 @@ fn append_line(path: &str, line: &str) -> Result<()> {
         .open(path)?;
     writeln!(f, "{line}")?;
     Ok(())
+}
+
+fn print_sim(r: &executor::SimReport) {
+    println!(
+        "simulation  {} USDC -> {} -> USDC",
+        r.size_usd, r.token_mint
+    );
+    println!(
+        "  wallet     {}{}",
+        r.wallet,
+        if r.impersonated {
+            "  (impersonated funded account, sigVerify off)"
+        } else {
+            ""
+        }
+    );
+    println!(
+        "  routes     [{}] | [{}]",
+        r.leg1_route.join(">"),
+        r.leg2_route.join(">")
+    );
+    println!(
+        "  tx         {} instructions, {} bytes ({}), CU used {:?}",
+        r.instructions,
+        r.tx_bytes,
+        if r.fits { "fits" } else { "TOO LARGE > 1232" },
+        r.units_consumed
+    );
+    println!(
+        "  quoted     profit ${:.4} (Kamino fee ${:.4}, tip {} lamports)",
+        r.quoted_profit_usd, r.kamino_fee_usd, r.tip_lamports
+    );
+    if r.success {
+        println!("  RESULT     SUCCESS, USDC delta {:?}", r.usdc_delta);
+    } else {
+        println!(
+            "  RESULT     REVERTED: {}",
+            r.error.as_deref().unwrap_or("?")
+        );
+    }
+    for l in &r.logs_tail {
+        println!("    | {}", l.chars().take(160).collect::<String>());
+    }
 }
 
 fn print_verification(token: &str, v: &jupiter::Verification) {

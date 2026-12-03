@@ -34,6 +34,7 @@ export COINGECKO_API_KEY=...        # then set tier = "pro" in config.toml
 ./target/release/longtail verify-pool <ADDR>    # decode one pool, sanity-check the price
 ./target/release/longtail roundtrip <MINT>      # Jupiter USDC -> token -> USDC at a ladder of sizes
 ./target/release/longtail scan --verify-top 3   # also Jupiter-check the 3 best signals
+./target/release/longtail simulate <MINT> --size 500   # build the full flash-loan tx and simulate it on mainnet
 ```
 
 `RUST_LOG=debug` shows the pools that are skipped and why.
@@ -58,7 +59,26 @@ Raydium `AmmConfig.trade_fee_rate`).
    (`L·√P/2` per unit price move, so roughly $60k per 1% in the $2.6M NVDAx Raydium pool).
 2. **Jupiter verifier** re-checks every signal with real round-trip quotes (USDC → token → USDC, best
    routes, a ladder of sizes) after flash-loan fee and tx cost. Verdicts go to `verified.jsonl`.
-3. **Executor** (next) turns verified round trips into one flash-loan transaction and simulates it.
+3. **Executor** turns a verified round trip into one v0 transaction and simulates it against live
+   mainnet state (in `watch`, automatically for every Jupiter-verified signal → `simulated.jsonl`):
+
+   ```
+   SetComputeUnitLimit · SetComputeUnitPrice · create USDC ATA (idempotent) · Jupiter setup
+   Kamino flash_borrow(USDC) · Jupiter leg 1 (USDC→token) · Jupiter leg 2 (token→USDC)
+   Kamino flash_repay(USDC, borrow_index) · SOL tip → Jito tip account
+   ```
+
+   * The Kamino USDC reserve (main market) is read on-chain: about $21M available, flash fee **0.1 bps**.
+   * Leg 2 sells leg 1's quoted output minus a 2 bps haircut (oracle-priced AMMs reprice every slot).
+   * If the round trip comes back short, `flash_repay` fails and **the whole transaction reverts**.
+     Keep the bot wallet's USDC at zero and a losing trade cannot touch principal.
+   * Until the bot wallet holds SOL, simulations impersonate a funded mainnet account with
+     `sigVerify: false`. Nothing is signed or sent. `--with-usdc-buffer` picks an account
+     that holds USDC so the full success path (repay + tip) can be exercised.
+
+   Verified on mainnet state: typical txs are 9 instructions and 900–1,050 bytes (limit 1,232),
+   using 130k–270k CU. Losing round trips revert at the repay as designed. With a USDC buffer the success
+   path completes and the measured USDC delta matched the quote to the cent (−$0.4979 vs −$0.4979).
 
 Early live results: mid-price signals on thin Meteora DLMM pools (JTO, BONK, BRK.Bx) were all
 rejected by Jupiter. Their active bins hold little liquidity, so the quoted edge vanishes at any
@@ -81,8 +101,9 @@ real size. Stablecoin round trips cost about 0.5 bps, so the flash-loan fee and 
 ## Roadmap (hackathon)
 
 - [x] Scanner: CoinGecko discovery, on-chain decoders (fixture-tested), spread engine, poll + ws feeds
-- [ ] Executor: Jupiter quote/instructions for both legs → Kamino `flash_borrow`/`flash_repay` → Jito
-      `simulateBundle`, with `--simulate-only` on by default
+- [x] Executor: Jupiter swap instructions for both legs + Kamino `flash_borrow`/`flash_repay` + Jito tip,
+      compiled to v0 with ALTs, simulated on mainnet
+- [ ] Live sending: sign with the bot keypair, submit as a Jito bundle (off by default)
 - [ ] Dashboard: live spreads, the CoinGecko vs on-chain gap, a cross-issuer view (xStocks vs Ondo), landed bundles
 - [ ] Optional Pinocchio guard program (profit assertion plus conditional tip)
 - [ ] Decoders for Raydium CPMM / Meteora DAMM v2
