@@ -29,6 +29,8 @@ pub struct Quote {
     pub out_amount: u64,
     pub price_impact_pct: f64,
     pub route: Vec<String>,
+    /// pool address of each hop
+    pub amm_keys: Vec<String>,
     /// full Jupiter response, needed later to request swap instructions
     #[serde(skip)]
     pub raw: Value,
@@ -114,12 +116,60 @@ impl Jupiter {
         slippage_bps: u32,
         max_accounts: u32,
     ) -> Result<Quote> {
+        self.quote_with(input, output, amount, slippage_bps, max_accounts, "")
+            .await
+    }
+
+    /// Quote restricted to one Jupiter venue label (e.g. "Meteora"), direct routes only.
+    /// Jupiter filters by venue, not pool: check `amm_keys` before trusting the price.
+    pub async fn quote_venue(
+        &self,
+        input: &str,
+        output: &str,
+        amount: u64,
+        label: &str,
+    ) -> Result<Quote> {
+        let enc: String = label
+            .bytes()
+            .map(|b| match b {
+                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' => (b as char).to_string(),
+                _ => format!("%{b:02X}"),
+            })
+            .collect();
+        self.quote_with(input, output, amount, 50, 64, &format!("&dexes={enc}&onlyDirectRoutes=true"))
+            .await
+    }
+
+    /// Program id -> venue label, as Jupiter names its venues.
+    pub async fn program_labels(&self) -> Result<std::collections::HashMap<String, String>> {
+        self.throttle().await;
+        let mut req = self.http.get(format!("{}/program-id-to-label", self.base));
+        if let Some(k) = &self.key {
+            req = req.header("x-api-key", k);
+        }
+        let resp = req.send().await.context("Jupiter program labels")?;
+        let status = resp.status();
+        if !status.is_success() {
+            bail!("Jupiter {status} on program-id-to-label");
+        }
+        resp.json().await.context("Jupiter labels JSON")
+    }
+
+    async fn quote_with(
+        &self,
+        input: &str,
+        output: &str,
+        amount: u64,
+        slippage_bps: u32,
+        max_accounts: u32,
+        extra: &str,
+    ) -> Result<Quote> {
         let mut attempt = 0;
         loop {
             self.throttle().await;
             let url = format!(
                 "{}/quote?inputMint={input}&outputMint={output}&amount={amount}\
-                 &slippageBps={slippage_bps}&restrictIntermediateTokens=true&maxAccounts={max_accounts}",
+                 &slippageBps={slippage_bps}&restrictIntermediateTokens=true&maxAccounts={max_accounts}{extra}",
                 self.base
             );
             let mut req = self.http.get(&url);
@@ -154,6 +204,14 @@ impl Jupiter {
                     .map(|a| {
                         a.iter()
                             .filter_map(|s| s["swapInfo"]["label"].as_str().map(str::to_string))
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+                amm_keys: v["routePlan"]
+                    .as_array()
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(|s| s["swapInfo"]["ammKey"].as_str().map(str::to_string))
                             .collect()
                     })
                     .unwrap_or_default(),

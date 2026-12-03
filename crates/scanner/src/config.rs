@@ -17,6 +17,28 @@ pub struct Config {
     pub output: OutputConfig,
     #[serde(default)]
     pub execution: ExecutionConfig,
+    #[serde(default)]
+    pub venue_quotes: VenueQuotesConfig,
+}
+
+/// Pricing venues we don't decode from a buy and a sell Jupiter quote through the pool.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+pub struct VenueQuotesConfig {
+    pub enabled: bool,
+    /// Seconds between rounds (each round costs two Jupiter quotes per pool).
+    pub interval_secs: u64,
+    /// Notional of each probe quote, USD.
+    pub probe_usd: f64,
+}
+impl Default for VenueQuotesConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            interval_secs: 60,
+            probe_usd: 500.0,
+        }
+    }
 }
 
 /// Quote/verify (and later execute) settings.

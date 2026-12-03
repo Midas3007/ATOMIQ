@@ -83,6 +83,13 @@ Without a key the same on-chain endpoints are served from `api.geckoterminal.com
 * **Pool state, decoded directly:** Raydium CLMM (and its byte-identical forks Byreal and PancakeSwap v3), Orca Whirlpool, Meteora DLMM and Raydium AMM v4 accounts are read with
   `getMultipleAccounts` (or streamed with `accountSubscribe`) and decoded byte by byte into price, fee
   and active liquidity. Offsets are verified against mainnet fixtures in `crates/scanner/tests/fixtures`.
+* **Venues without a decoder, priced from pinned Jupiter quotes:** for pools on programs we don't decode
+  (Meteora DAMM, JupLend AMM, ZeroFi, Hadron, Orca's legacy swap), the scanner looks up the program's Jupiter
+  venue label (`/program-id-to-label`) and, about once a minute, asks Jupiter for a sell and a buy quote at $500
+  limited to that venue and to direct routes. A quote counts only if Jupiter routed through exactly that pool
+  (`routePlan[].ammKey`); Jupiter filters by venue, not pool, and sometimes picks a sibling pool. Bid and ask
+  give the mid and a per-leg cost that includes the venue's fee. These quotes share the verifier's Jupiter
+  rate limit. On the dashboard these venues are marked ◆.
 * **Fees from chain, not guesses:** Whirlpool `fee_rate`, Raydium `AmmConfig.trade_fee_rate`, the DLMM base fee.
 * **Kamino Lend:** the USDC reserve is decoded on-chain (available liquidity, flash-loan fee), and
   `flash_borrow_reserve_liquidity` / `flash_repay_reserve_liquidity` instructions are built by hand.
@@ -187,8 +194,9 @@ real size. Stablecoin round trips cost about 0.5 bps, so the flash-loan fee and 
 * CoinGecko's indexed pool prices differ from the live mid (the median gap is about 20 bps, often close to the pool fee,
   consistent with traded prices sitting on one side of mid). In testing, the CoinGecko spread across NVDAx pools looked
   like about 50 bps while the live on-chain spread was about 4 bps. That gap is why the live decoders exist.
-* Pools on unsupported programs (Raydium CPMM, Meteora DAMM, Jupiter Lend AMM, ZeroFi, Hadron) are
-  discovered and shown with CoinGecko prices only; the live engine skips them.
+* Venues priced from Jupiter quotes (◆) refresh about once a minute, not per slot, and their depth is
+  estimated from CoinGecko's reserve as if they were constant-product pools, which understates
+  stable-curve pools like Meteora's JitoSOL/SOL. A pool on a program Jupiter doesn't route stays CoinGecko-only.
 * **Token-2022 transfer fees are read from each mint and charged on every leg.** Pool fees don't include
   them, and Jupiter quotes do. Pre-IPO tokens carry them: PreStocks' ANTHRP, OPENAI and NEURALINK charge 1% per
   transfer (ANTHRP was 5% two epochs earlier), and tKalshi and tOpenAI charge 0.2%. Before this, ANTHRP showed a +180 bps
@@ -209,4 +217,5 @@ real size. Stablecoin round trips cost about 0.5 bps, so the flash-loan fee and 
 - [x] Cross-issuer view: xStocks vs Ondo per share, Token-2022 multipliers read on-chain
 - [ ] Landed bundles (live sending)
 - [ ] Optional Pinocchio guard program (profit assertion plus conditional tip)
-- [ ] Decoders for Raydium CPMM / Meteora DAMM v2
+- [x] Every discovered venue priced live: decoded on-chain, or pinned Jupiter quotes for the rest
+- [ ] Native decoders for Raydium CPMM / Meteora DAMM v1 and v2 (per-slot instead of per-minute)

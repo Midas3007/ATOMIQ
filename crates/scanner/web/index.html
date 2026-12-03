@@ -112,7 +112,7 @@
   </section>
 
   <section>
-    <h2>Universe <small>discovered from CoinGecko categories &amp; on-chain pools, ranked by 24h volume</small></h2>
+    <h2>Universe <small>discovered from CoinGecko categories &amp; on-chain pools, ranked by 24h volume · ◆ = venue priced from Jupiter quotes pinned to the pool</small></h2>
     <div class="scroll"><table id="tokens"></table></div>
     <div class="attr">Price data by <a href="https://www.coingecko.com" target="_blank" rel="noopener">CoinGecko</a> ·
       on-chain data provided by <a href="https://www.geckoterminal.com" target="_blank" rel="noopener">GeckoTerminal</a> ·
@@ -278,7 +278,7 @@ function tokens(list) {
       <td class="r">${t.pools}</td><td class="r">${t.live_pools}</td><td class="r">${big(t.reserve_usd)}</td><td class="r">${big(t.volume_24h_usd)}</td>
       <td class="r">${t.best_net_bps == null ? '<span class="dim">–</span>' : bps(t.best_net_bps)}</td>
       <td>${flags(t)}</td>
-      <td>${t.venues.slice(0, 6).map(v => `<span class="chip ${v.live ? "live" : ""}" title="${esc(v.pool)}">${esc(v.dex)}/${esc(v.quote)}${v.cg_vs_live_bps == null ? "" : " " + (v.cg_vs_live_bps >= 0 ? "+" : "") + v.cg_vs_live_bps.toFixed(0)}${v.tx_h1 == null ? "" : " · " + v.tx_h1 + "/h"}</span>`).join("")}</td></tr>`).join("");
+      <td>${t.venues.slice(0, 6).map(v => `<span class="chip ${v.live ? "live" : ""}" title="${esc(v.pool)} · priced from ${v.priced_by === "jupiter-quote" ? "Jupiter quotes pinned to this pool" : v.priced_by === "on-chain" ? "decoded on-chain state" : "CoinGecko only"}">${v.priced_by === "jupiter-quote" ? "◆ " : ""}${esc(v.dex)}/${esc(v.quote)}${v.cg_vs_live_bps == null ? "" : " " + (v.cg_vs_live_bps >= 0 ? "+" : "") + v.cg_vs_live_bps.toFixed(0)}${v.tx_h1 == null ? "" : " · " + v.tx_h1 + "/h"}</span>`).join("")}</td></tr>`).join("");
 }
 
 async function tick() {

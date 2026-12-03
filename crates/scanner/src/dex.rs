@@ -34,6 +34,9 @@ pub enum PoolKind {
     MeteoraDlmm,
     /// Constant-product AMM; reserves live in two SPL vault accounts.
     RaydiumAmmV4,
+    /// A venue we don't decode (Meteora DAMM, JupLend AMM, ZeroFi, Hadron, ...), priced
+    /// from a buy and a sell Jupiter quote pinned to that one pool. Never an account owner.
+    JupiterQuote,
 }
 
 impl PoolKind {
@@ -140,6 +143,7 @@ const TWO_64: f64 = 18_446_744_073_709_551_616.0;
 
 pub fn decode(kind: PoolKind, d: &[u8]) -> Result<DecodedPool> {
     match kind {
+        PoolKind::JupiterQuote => bail!("venue-quoted pools have no account layout"),
         // PoolState: disc(8) bump(1) amm_config(32) owner(32) mint0(32) mint1(32)
         //   vault0(32) vault1(32) observation(32) dec0(1) dec1(1) tick_spacing(2)
         //   liquidity(16) sqrt_price_x64(16) ...

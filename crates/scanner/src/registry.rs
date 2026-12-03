@@ -38,6 +38,8 @@ pub struct Pool {
     pub kind: Option<PoolKind>,
     /// Program owner looked up on-chain already (kind stays None for unsupported programs).
     pub checked: bool,
+    /// Program that owns the pool account, once looked up.
+    pub owner: Option<String>,
     pub live: Option<LiveState>,
 }
 
@@ -96,6 +98,7 @@ impl Registry {
                 token_mint: token_mint.to_string(),
                 kind: None,
                 checked: false,
+                owner: None,
                 live: None,
             },
         );
@@ -129,6 +132,7 @@ impl Registry {
                 if let Some(mut p) = self.pools.get_mut(addr) {
                     p.kind = kind;
                     p.checked = true;
+                    p.owner = Some(acct.owner.clone());
                     if kind.is_some() {
                         // websocket task resubscribes to include it
                         self.generation.fetch_add(1, Ordering::Relaxed);
@@ -362,6 +366,37 @@ impl Registry {
             }
         }
         Ok(())
+    }
+
+    /// Live state for a pool we don't decode, from a Jupiter buy and sell quote through
+    /// that pool: mid price (quote per token, UI units), cost per leg (half the
+    /// round-trip spread: venue fee + spread), reserves in raw units for depth.
+    pub fn set_venue_quote(&self, addr: &str, mid_ui: f64, cost: f64, reserves_raw: Option<(f64, f64)>) {
+        let Some(mut p) = self.pools.get_mut(addr) else { return };
+        let token = p.token_mint.clone();
+        let quote = p.quote_mint().to_string();
+        let (Some(dt), Some(dq)) = (self.decimals.get(&token), self.decimals.get(&quote)) else {
+            return;
+        };
+        let raw = mid_ui * 10f64.powi(*dq as i32 - *dt as i32);
+        p.live = Some(LiveState {
+            decoded: DecodedPool {
+                kind: PoolKind::JupiterQuote,
+                mint_a: token,
+                mint_b: quote,
+                price_b_per_a_raw: raw,
+                fee_rate: Some(cost),
+                fee_config: None,
+                liquidity: None,
+                sqrt_price_raw: None,
+                active_bin: None,
+                vaults: None,
+                reserves_raw,
+            },
+            fee: cost,
+            slot: 0,
+            at: Utc::now(),
+        });
     }
 
     /// Lock-free copy of the state for the spread engine (avoids holding DashMap

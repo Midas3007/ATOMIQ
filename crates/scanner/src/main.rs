@@ -10,6 +10,7 @@ mod output;
 mod registry;
 mod rpc;
 mod spread;
+mod venue;
 mod ws;
 
 use anyhow::{bail, Result};
@@ -278,17 +279,13 @@ async fn watch(cfg: Config, rpc: Rpc, feed: Feed, dashboard_addr: Option<String>
     // Task C1: Jupiter verifier. Serialises quote calls (free key ~1 req/s) and logs
     // every verdict to verified.jsonl. The executor will hang off this next.
     let (verify_tx, mut verify_rx) = tokio::sync::mpsc::channel::<spread::Opportunity>(64);
+    // one Jupiter client (one rate limit) shared by the verifier and the venue pricer
+    let jup = Arc::new(jupiter::Jupiter::new(&cfg.execution)?);
+    tokio::spawn(venue::run(cfg.clone(), reg.clone(), jup.clone(), wake.clone()));
     {
         let cfg = cfg.clone();
         let dash = dash.clone();
         tokio::spawn(async move {
-            let jup = match jupiter::Jupiter::new(&cfg.execution) {
-                Ok(j) => j,
-                Err(e) => {
-                    tracing::error!(error = %format_args!("{e:#}"), "Jupiter client");
-                    return;
-                }
-            };
             let rpc = match rpc::Rpc::new(&cfg.rpc.http_url) {
                 Ok(r) => r,
                 Err(e) => {

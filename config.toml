@@ -71,6 +71,14 @@ max_tokens = 8
 opportunities_jsonl = "opportunities.jsonl"
 dedupe_secs = 30
 
+# ---- Venues we don't decode (Meteora DAMM, JupLend AMM, ZeroFi, Hadron, ...) ----
+# Priced from a buy and a sell Jupiter quote pinned to the pool; shares the verifier's
+# Jupiter rate limit, so each round of N pools takes about 2N seconds on a free key.
+[venue_quotes]
+enabled = true
+interval_secs = 60
+probe_usd = 500
+
 # ---- Quote verification / execution ----
 [execution]
 jupiter_base = "https://api.jup.ag/swap/v1"

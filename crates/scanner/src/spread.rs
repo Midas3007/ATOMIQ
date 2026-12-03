@@ -11,7 +11,7 @@
 //! executor size the trade with real Jupiter quotes before sending anything.
 
 use crate::config::{AssetClass, Config};
-use crate::dex::USDC;
+use crate::dex::{PoolKind, USDC};
 use crate::registry::{Pool, Role, Snapshot};
 use chrono::{DateTime, Utc};
 use serde::Serialize;
@@ -21,6 +21,8 @@ use std::collections::HashMap;
 const SUSPECT_GROSS_BPS: f64 = 1_500.0;
 /// Live state older than this is ignored.
 const MAX_STALENESS_SECS: i64 = 30;
+/// Venue-quoted pools (Jupiter quotes, refreshed about once a minute) stay usable longer.
+const VENUE_QUOTE_MAX_AGE_SECS: i64 = 180;
 /// Fee assumed for pools whose fee we can't read (CoinGecko-only mode).
 const UNKNOWN_FEE: f64 = 0.0030;
 
@@ -82,7 +84,12 @@ fn price_leg(snap: &Snapshot, p: &Pool, source: Source) -> Option<Quote> {
     let (px_in_quote, fee) = match source {
         Source::Live => {
             let live = p.live.as_ref()?;
-            if (Utc::now() - live.at).num_seconds() > MAX_STALENESS_SECS {
+            let max_age = if live.decoded.kind == PoolKind::JupiterQuote {
+                VENUE_QUOTE_MAX_AGE_SECS
+            } else {
+                MAX_STALENESS_SECS
+            };
+            if (Utc::now() - live.at).num_seconds() > max_age {
                 return None;
             }
             (
