@@ -263,6 +263,27 @@ impl Snapshot {
         }
     }
 
+    /// USD notional that moves this pool's price by 1.0 (100%) under the linear
+    /// approximation; divide by 100 for "USD per 1% move". None if unknown (DLMM).
+    pub fn depth_usd_per_frac(&self, p: &Pool, token: &str) -> Option<f64> {
+        let d = &p.live.as_ref()?.decoded;
+        let (quote, quote_is_b) = if token == d.mint_a {
+            (&d.mint_b, true)
+        } else {
+            (&d.mint_a, false)
+        };
+        let raw = d.depth_raw_per_frac(quote_is_b)?;
+        let dec = *self.decimals.get(quote)?;
+        let (rate, _) = self.usdc_rate(quote, true)?;
+        Some(raw / 10f64.powi(dec as i32) * rate)
+    }
+
+    /// Depth of the QUOTE/USDC conversion pool for `quote` (None for USDC itself).
+    pub fn rate_depth_usd_per_frac(&self, quote: &str) -> Option<f64> {
+        let p = self.pools.get(self.rate_pools.get(quote)?)?;
+        self.depth_usd_per_frac(p, quote)
+    }
+
     /// (USDC per 1 unit of `quote`, fee of the conversion pool). USDC is (1.0, 0).
     pub fn usdc_rate(&self, quote: &str, live: bool) -> Option<(f64, f64)> {
         if quote == USDC {

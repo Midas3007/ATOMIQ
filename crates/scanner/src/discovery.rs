@@ -65,6 +65,32 @@ impl<'a> Discovery<'a> {
             for m in &group.mints {
                 targets.push((group.class, m.clone()));
             }
+            if !group.categories.is_empty() {
+                let mut coins = Vec::new();
+                for cat in &group.categories {
+                    match self.cg.category_solana_coins(cat).await {
+                        Ok(c) => {
+                            tracing::info!(category = %cat, solana_coins = c.len(), "category loaded");
+                            coins.extend(c);
+                        }
+                        Err(e) => {
+                            tracing::warn!(category = %cat, error = %e, "category fetch failed")
+                        }
+                    }
+                }
+                coins.sort_by(|a, b| b.volume_24h_usd.total_cmp(&a.volume_24h_usd));
+                let mut taken = BTreeSet::new();
+                for c in coins {
+                    if taken.len() >= group.top_n {
+                        break;
+                    }
+                    if c.volume_24h_usd < group.min_coin_volume_usd || !taken.insert(c.mint.clone())
+                    {
+                        continue;
+                    }
+                    targets.push((group.class, c.mint));
+                }
+            }
             for sym in &group.symbols {
                 if let Some(m) = self.resolved.get(sym) {
                     targets.push((group.class, m.clone()));

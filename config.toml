@@ -31,11 +31,17 @@ stock_closed_min_net_bps = 60   # US market closed: pools drift on stale info
 fx_min_net_bps = 4              # stables: tiny but frequent edges, low inventory risk
 alt_min_net_bps = 25
 longtail_min_net_bps = 80       # trending/new tokens: scams, transfer taxes, thin books
+min_profit_usd = 0.50           # est. profit must cover priority fee + Jito tip
+max_trade_usd = 25000
 
-# ---- Tokenized equities (hackathon theme) ----
+# ---- Tokenized equities & ETFs (hackathon theme) ----
+# Pulled from CoinGecko categories: every Solana token in them, ranked by 24h volume.
+# xStocks (Backed) ~108 on Solana, Ondo Global Markets ~465, pre-IPO tokens ~14.
 [[universe]]
 class = "stock"
-symbols = ["NVDAx", "TSLAx", "AAPLx", "SPYx", "QQQx", "MSTRx", "COINx", "GOOGLx", "METAx", "AMZNx", "HOODx", "CRCLx"]
+categories = ["xstocks-ecosystem", "ondo-tokenized-assets", "tokenized-pre-ipo-stocks"]
+top_n = 60
+min_coin_volume_usd = 50000
 
 # ---- FX / stablecoins: same-asset pools across venues + cross-quote triangles ----
 [[universe]]
@@ -59,3 +65,17 @@ max_tokens = 8
 [output]
 opportunities_jsonl = "opportunities.jsonl"
 dedupe_secs = 30
+
+# ---- Quote verification / execution ----
+[execution]
+jupiter_base = "https://api.jup.ag/swap/v1"
+jupiter_key_env = "JUPITER_API_KEY"   # optional locally; in the cloud env the key is injected
+jupiter_min_gap_ms = 1100             # free key ~1 req/s
+slippage_bps = 30
+max_accounts_per_leg = 24             # both legs + Kamino + tip must fit one transaction
+flash_fee_bps = 1.0                   # placeholder: read the real Kamino reserve fee before going live
+tx_cost_usd = 0.05                    # base + priority fee + Jito tip
+ladder_usd = [100, 500, 2000, 10000]
+max_trade_usd = 25000
+verified_jsonl = "verified.jsonl"
+verify_cooldown_secs = 60

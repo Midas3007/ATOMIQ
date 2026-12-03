@@ -61,9 +61,23 @@ impl PoolInfo {
     }
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct CategoryCoin {
+    pub id: String,
+    pub symbol: String,
+    pub mint: String,
+    pub volume_24h_usd: f64,
+    pub price_usd: Option<f64>,
+}
+
 pub struct CoinGecko {
     http: reqwest::Client,
+    /// on-chain (GeckoTerminal-schema) endpoints
     base: String,
+    /// core v3 API (categories, markets, coin list); not available on the keyless tier
+    core: Option<String>,
+    /// coin id -> Solana mint, fetched once
+    solana_mints: Mutex<Option<std::collections::HashMap<String, String>>>,
     auth: Option<(&'static str, String)>,
     gap: Duration,
     last: Mutex<Option<Instant>>,
@@ -74,9 +88,10 @@ impl CoinGecko {
         let key = std::env::var(&cfg.api_key_env)
             .ok()
             .filter(|k| !k.is_empty());
-        let (base, auth) = match cfg.tier {
+        let (base, core, auth) = match cfg.tier {
             CgTier::Pro => (
                 "https://pro-api.coingecko.com/api/v3/onchain",
+                Some("https://pro-api.coingecko.com/api/v3"),
                 Some((
                     "x-cg-pro-api-key",
                     key.ok_or_else(|| anyhow!("tier=pro needs ${}", cfg.api_key_env))?,
@@ -84,12 +99,13 @@ impl CoinGecko {
             ),
             CgTier::Demo => (
                 "https://api.coingecko.com/api/v3/onchain",
+                Some("https://api.coingecko.com/api/v3"),
                 Some((
                     "x-cg-demo-api-key",
                     key.ok_or_else(|| anyhow!("tier=demo needs ${}", cfg.api_key_env))?,
                 )),
             ),
-            CgTier::Public => ("https://api.geckoterminal.com/api/v2", None),
+            CgTier::Public => ("https://api.geckoterminal.com/api/v2", None, None),
         };
         Ok(Self {
             http: reqwest::Client::builder()
@@ -97,6 +113,8 @@ impl CoinGecko {
                 .user_agent("longtail-scanner/0.1")
                 .build()?,
             base: base.to_string(),
+            core: core.map(str::to_string),
+            solana_mints: Mutex::new(None),
             auth,
             // keyless GeckoTerminal allows ~30 req/min
             gap: Duration::from_millis(if cfg.tier == CgTier::Public {
@@ -109,6 +127,18 @@ impl CoinGecko {
     }
 
     async fn get(&self, path_and_query: &str) -> Result<Value> {
+        self.get_url(&format!("{}{}", self.base, path_and_query))
+            .await
+    }
+
+    async fn get_core(&self, path_and_query: &str) -> Result<Value> {
+        let core = self.core.as_ref().ok_or_else(|| {
+            anyhow!("CoinGecko categories need tier = \"pro\" or \"demo\" (an API key)")
+        })?;
+        self.get_url(&format!("{core}{path_and_query}")).await
+    }
+
+    async fn get_url(&self, url: &str) -> Result<Value> {
         let mut attempt = 0u32;
         loop {
             {
@@ -122,8 +152,7 @@ impl CoinGecko {
                 }
                 *last = Some(Instant::now());
             }
-            let url = format!("{}{}", self.base, path_and_query);
-            let mut req = self.http.get(&url).header("accept", "application/json");
+            let mut req = self.http.get(url).header("accept", "application/json");
             if let Some((h, k)) = &self.auth {
                 req = req.header(*h, k);
             }
@@ -138,10 +167,65 @@ impl CoinGecko {
             }
             let body: Value = resp.json().await.context("decoding CoinGecko JSON")?;
             if !status.is_success() {
-                bail!("CoinGecko {status} for {path_and_query}: {body}");
+                bail!("CoinGecko {status} for {url}: {body}");
             }
             return Ok(body);
         }
+    }
+
+    /// Map of CoinGecko coin id -> Solana mint (one large call, cached).
+    pub async fn solana_mints(&self) -> Result<std::collections::HashMap<String, String>> {
+        if let Some(m) = self.solana_mints.lock().await.as_ref() {
+            return Ok(m.clone());
+        }
+        let v = self.get_core("/coins/list?include_platform=true").await?;
+        let map: std::collections::HashMap<String, String> = v
+            .as_array()
+            .ok_or_else(|| anyhow!("unexpected /coins/list payload"))?
+            .iter()
+            .filter_map(|c| {
+                let mint = c["platforms"]["solana"]
+                    .as_str()
+                    .filter(|m| !m.is_empty())?;
+                Some((c["id"].as_str()?.to_string(), mint.to_string()))
+            })
+            .collect();
+        *self.solana_mints.lock().await = Some(map.clone());
+        Ok(map)
+    }
+
+    /// Coins in a CoinGecko category that live on Solana, by 24h volume (desc).
+    pub async fn category_solana_coins(&self, category: &str) -> Result<Vec<CategoryCoin>> {
+        let mints = self.solana_mints().await?;
+        let mut out = Vec::new();
+        for page in 1..=4 {
+            let v = self
+                .get_core(&format!(
+                    "/coins/markets?vs_currency=usd&category={}&order=volume_desc&per_page=250&page={page}",
+                    urlencode(category)
+                ))
+                .await?;
+            let arr = v
+                .as_array()
+                .ok_or_else(|| anyhow!("unexpected /coins/markets payload: {v}"))?;
+            for c in arr {
+                let Some(id) = c["id"].as_str() else { continue };
+                if let Some(mint) = mints.get(id) {
+                    out.push(CategoryCoin {
+                        id: id.to_string(),
+                        symbol: c["symbol"].as_str().unwrap_or_default().to_string(),
+                        mint: mint.clone(),
+                        volume_24h_usd: c["total_volume"].as_f64().unwrap_or(0.0),
+                        price_usd: c["current_price"].as_f64(),
+                    });
+                }
+            }
+            if arr.len() < 250 {
+                break;
+            }
+        }
+        out.sort_by(|a, b| b.volume_24h_usd.total_cmp(&a.volume_24h_usd));
+        Ok(out)
     }
 
     /// Free-text pool search (symbol, name or address).

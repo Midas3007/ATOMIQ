@@ -64,7 +64,7 @@ pub fn print_table(title: &str, opps: &[Opportunity]) {
         return;
     }
     println!(
-        "  {:<9} {:<8} {:>13} {:<22} {:>13} {:<22} {:>3} {:>7} {:>6} {:>7} {:>6}  flag",
+        "  {:<9} {:<8} {:>13} {:<22} {:>13} {:<22} {:>3} {:>7} {:>6} {:>7} {:>6} {:>9} {:>8}  flag",
         "token",
         "class",
         "buy $",
@@ -75,7 +75,9 @@ pub fn print_table(title: &str, opps: &[Opportunity]) {
         "gross",
         "fees",
         "net",
-        "min"
+        "min",
+        "size $",
+        "profit $"
     );
     for o in opps {
         let flag = if o.suspect {
@@ -86,20 +88,31 @@ pub fn print_table(title: &str, opps: &[Opportunity]) {
             ""
         };
         println!(
-            "  {:<9} {:<8} {:>13.6} {:<22} {:>13.6} {:<22} {:>3} {:>7.1} {:>6.1} {:>7.1} {:>6.0}  {}",
+            "  {:<9} {:<8} {:>13} {:<22} {:>13} {:<22} {:>3} {:>7.1} {:>6.1} {:>7.1} {:>6.0} {:>9} {:>8}  {}",
             trunc(&o.token, 9),
             o.class.as_str(),
-            o.buy.price_usdc,
+            fmt_px(o.buy.price_usdc),
             trunc(&format!("{}/{}", o.buy.dex, o.buy.quote), 22),
-            o.sell.price_usdc,
+            fmt_px(o.sell.price_usdc),
             trunc(&format!("{}/{}", o.sell.dex, o.sell.quote), 22),
             o.swaps,
             o.gross_bps,
             o.fee_bps,
             o.net_bps,
             o.min_net_bps,
+            o.est_size_usd.map_or("?".into(), |s| format!("{s:.0}")),
+            o.est_profit_usd.map_or("?".into(), |p| format!("{p:.2}")),
             flag
         );
+    }
+}
+
+/// Enough significant digits for both $700 stocks and $0.00002 memecoins.
+fn fmt_px(x: f64) -> String {
+    if x >= 1.0 {
+        format!("{x:.4}")
+    } else {
+        format!("{x:.4e}")
     }
 }
 

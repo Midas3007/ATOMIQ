@@ -2,6 +2,7 @@ mod coingecko;
 mod config;
 mod dex;
 mod discovery;
+mod jupiter;
 mod market_hours;
 mod output;
 mod registry;
@@ -46,8 +47,19 @@ enum Feed {
 enum Cmd {
     /// Resolve the universe via CoinGecko and list every tracked pool
     Discover,
-    /// One-shot: discovery + a single on-chain snapshot, prints CoinGecko vs live spreads
-    Scan,
+    /// One-shot: discovery + a single on-chain snapshot, prints CoinGecko vs live spreads,
+    /// then checks actionable signals with real Jupiter round-trip quotes
+    Scan {
+        /// Also Jupiter-verify the N best live signals even if below threshold
+        #[arg(long, default_value_t = 0)]
+        verify_top: usize,
+    },
+    /// Jupiter round-trip USDC -> token -> USDC at a few sizes (manual check)
+    Roundtrip {
+        mint: String,
+        #[arg(long, value_delimiter = ',')]
+        sizes: Option<Vec<f64>>,
+    },
     /// Continuous live scanning; actionable spreads go to the JSONL file
     Watch {
         #[arg(long, value_enum, default_value_t = Feed::Poll)]
@@ -81,7 +93,17 @@ async fn main() -> Result<()> {
             print_pools(&reg);
             Ok(())
         }
-        Cmd::Scan => {
+        Cmd::Roundtrip { mint, sizes } => {
+            let mut ex = cfg.execution.clone();
+            if let Some(s) = sizes {
+                ex.ladder_usd = s;
+            }
+            let jup = jupiter::Jupiter::new(&ex)?;
+            let v = jup.verify(&ex, &mint, None).await;
+            print_verification(&mint, &v);
+            Ok(())
+        }
+        Cmd::Scan { verify_top } => {
             let reg = Registry::default();
             let cg = CoinGecko::new(&cfg.coingecko)?;
             Discovery::new(&cfg, &cg, &reg).refresh().await?;
@@ -94,10 +116,27 @@ async fn main() -> Result<()> {
                 "CoinGecko prices (lagging, fees estimated where unknown)",
                 &spread::evaluate(&snap, &cfg, Source::CoinGecko, open),
             );
-            output::print_table(
-                "Live on-chain mid prices (supported DEXes only)",
-                &spread::evaluate(&snap, &cfg, Source::Live, open),
-            );
+            let live = spread::evaluate(&snap, &cfg, Source::Live, open);
+            output::print_table("Live on-chain mid prices (supported DEXes only)", &live);
+
+            let to_verify: Vec<_> = live
+                .iter()
+                .enumerate()
+                .filter(|(i, o)| o.actionable || (*i < verify_top && !o.suspect))
+                .map(|(_, o)| o)
+                .collect();
+            if !to_verify.is_empty() {
+                println!(
+                    "\n== Jupiter round-trip verification (USDC -> token -> USDC, best routes) =="
+                );
+                let jup = jupiter::Jupiter::new(&cfg.execution)?;
+                for o in to_verify {
+                    let v = jup
+                        .verify(&cfg.execution, &o.token_mint, o.est_size_usd)
+                        .await;
+                    print_verification(&o.token, &v);
+                }
+            }
             Ok(())
         }
         Cmd::Watch { feed } => watch(cfg, rpc, feed).await,
@@ -171,8 +210,49 @@ async fn watch(cfg: Config, rpc: Rpc, feed: Feed) -> Result<()> {
         }
     }
 
-    // Task C (scanner half): evaluate spreads on every update, at most every 200ms.
-    // The executor (Jupiter + Kamino + Jito) will consume these opportunities next.
+    // Task C1: Jupiter verifier. Serialises quote calls (free key ~1 req/s) and logs
+    // every verdict to verified.jsonl. The executor will hang off this next.
+    let (verify_tx, mut verify_rx) = tokio::sync::mpsc::channel::<spread::Opportunity>(64);
+    {
+        let cfg = cfg.clone();
+        tokio::spawn(async move {
+            let jup = match jupiter::Jupiter::new(&cfg.execution) {
+                Ok(j) => j,
+                Err(e) => {
+                    tracing::error!(error = %e, "Jupiter client");
+                    return;
+                }
+            };
+            let mut last: std::collections::HashMap<String, std::time::Instant> =
+                Default::default();
+            let cooldown = Duration::from_secs(cfg.execution.verify_cooldown_secs);
+            while let Some(o) = verify_rx.recv().await {
+                if last
+                    .get(&o.token_mint)
+                    .is_some_and(|t| t.elapsed() < cooldown)
+                {
+                    continue;
+                }
+                last.insert(o.token_mint.clone(), std::time::Instant::now());
+                let v = jup
+                    .verify(&cfg.execution, &o.token_mint, o.est_size_usd)
+                    .await;
+                let best = v.best.as_ref().map(|b| b.profit_usd).unwrap_or(f64::NAN);
+                if v.profitable {
+                    tracing::info!(token = %o.token, profit_usd = format!("{best:.4}"), "VERIFIED by Jupiter");
+                } else {
+                    tracing::info!(token = %o.token, best_profit_usd = format!("{best:.4}"), "rejected by Jupiter");
+                }
+                let line =
+                    serde_json::json!({"ts": chrono::Utc::now(), "signal": o, "verification": v});
+                if let Err(e) = append_line(&cfg.execution.verified_jsonl, &line.to_string()) {
+                    tracing::warn!(error = %e, "writing verified.jsonl");
+                }
+            }
+        });
+    }
+
+    // Task C2: evaluate spreads on every update, at most every 200ms.
     let mut sink = output::Sink::new(&cfg.output.opportunities_jsonl, cfg.output.dedupe_secs);
     let mut summary = tokio::time::interval(Duration::from_secs(60));
     summary.tick().await;
@@ -182,6 +262,9 @@ async fn watch(cfg: Config, rpc: Rpc, feed: Feed) -> Result<()> {
                 let open = market_hours::us_market_open(chrono::Utc::now());
                 let opps = spread::evaluate(&reg.snapshot(), &cfg, Source::Live, open);
                 sink.record(&opps)?;
+                for o in opps.iter().filter(|o| o.actionable) {
+                    let _ = verify_tx.try_send(o.clone()); // drop if verifier is busy
+                }
                 tokio::time::sleep(Duration::from_millis(200)).await;
             }
             _ = summary.tick() => {
@@ -190,6 +273,42 @@ async fn watch(cfg: Config, rpc: Rpc, feed: Feed) -> Result<()> {
                 output::print_table("live spreads (60s summary)", &opps);
             }
         }
+    }
+}
+
+fn append_line(path: &str, line: &str) -> Result<()> {
+    use std::io::Write;
+    let mut f = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)?;
+    writeln!(f, "{line}")?;
+    Ok(())
+}
+
+fn print_verification(token: &str, v: &jupiter::Verification) {
+    println!(
+        "  {token}: {}",
+        if v.profitable {
+            "PROFITABLE"
+        } else {
+            "not profitable"
+        }
+    );
+    for rt in &v.ladder {
+        println!(
+            "    ${:>8.0} -> ${:>10.4}  flash ${:.3}  tx ${:.2}  => profit ${:>8.4}   [{} | {}]",
+            rt.size_usd,
+            rt.back_usd,
+            rt.flash_fee_usd,
+            rt.tx_cost_usd,
+            rt.profit_usd,
+            rt.leg1_route.join(">"),
+            rt.leg2_route.join(">")
+        );
+    }
+    if let Some(e) = &v.error {
+        println!("    error: {e}");
     }
 }
 
@@ -207,13 +326,33 @@ fn print_pools(reg: &Registry) {
                 -(b.info.reserve_usd as i64),
             ))
     });
+    let snap = reg.snapshot();
     println!(
-        "{:<8} {:<5} {:<10} {:<8} {:<16} {:>12} {:>12} {:>6}  {}",
-        "class", "role", "token", "quote", "dex", "reserve $", "vol24h $", "live", "pool"
+        "{:<8} {:<5} {:<10} {:<8} {:<16} {:>12} {:>12} {:>14} {:>14}  {}",
+        "class",
+        "role",
+        "token",
+        "quote",
+        "dex",
+        "reserve $",
+        "vol24h $",
+        "cg px",
+        "live px",
+        "pool"
     );
     for p in pools {
+        let cg_px = p
+            .info
+            .price_usd_of(&p.token_mint)
+            .zip(p.info.price_usd_of(p.quote_mint()))
+            .map(|(t, q)| format!("{:.8}", t / q))
+            .unwrap_or_else(|| "-".into());
+        let live_px = snap
+            .live_price(&p, &p.token_mint)
+            .map(|x| format!("{x:.8}"))
+            .unwrap_or_else(|| "-".into());
         println!(
-            "{:<8} {:<5} {:<10} {:<8} {:<16} {:>12.0} {:>12.0} {:>6}  {}",
+            "{:<8} {:<5} {:<10} {:<8} {:<16} {:>12.0} {:>12.0} {:>14} {:>14}  {}",
             if p.role == Role::Rate {
                 "-"
             } else {
@@ -229,7 +368,8 @@ fn print_pools(reg: &Registry) {
             p.info.dex_id,
             p.info.reserve_usd,
             p.info.volume_24h_usd,
-            if p.kind.is_some() { "yes" } else { "no" },
+            cg_px,
+            live_px,
             p.info.address
         );
     }

@@ -15,6 +15,47 @@ pub struct Config {
     pub trending: TrendingConfig,
     #[serde(default)]
     pub output: OutputConfig,
+    #[serde(default)]
+    pub execution: ExecutionConfig,
+}
+
+/// Quote/verify (and later execute) settings.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+pub struct ExecutionConfig {
+    pub jupiter_base: String,
+    pub jupiter_key_env: String,
+    pub jupiter_min_gap_ms: u64,
+    pub slippage_bps: u32,
+    /// Both legs + flash loan + tip must fit one transaction: keep routes small.
+    pub max_accounts_per_leg: u32,
+    /// Kamino flash-loan fee (bps). Set per reserve on-chain; verify before going live.
+    pub flash_fee_bps: f64,
+    /// Base fee + priority fee + Jito tip, in USD.
+    pub tx_cost_usd: f64,
+    pub ladder_usd: Vec<f64>,
+    pub max_trade_usd: f64,
+    pub verified_jsonl: String,
+    /// Don't re-verify the same token more often than this.
+    pub verify_cooldown_secs: u64,
+}
+
+impl Default for ExecutionConfig {
+    fn default() -> Self {
+        Self {
+            jupiter_base: "https://api.jup.ag/swap/v1".into(),
+            jupiter_key_env: "JUPITER_API_KEY".into(),
+            jupiter_min_gap_ms: 1_100,
+            slippage_bps: 30,
+            max_accounts_per_leg: 24,
+            flash_fee_bps: 1.0,
+            tx_cost_usd: 0.05,
+            ladder_usd: vec![100.0, 500.0, 2_000.0, 10_000.0],
+            max_trade_usd: 25_000.0,
+            verified_jsonl: "verified.jsonl".into(),
+            verify_cooldown_secs: 60,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
@@ -91,6 +132,19 @@ pub struct Thresholds {
     pub fx_min_net_bps: f64,
     pub alt_min_net_bps: f64,
     pub longtail_min_net_bps: f64,
+    /// Estimated profit (USD) needed to bother: covers priority fee + Jito tip.
+    #[serde(default = "default_min_profit")]
+    pub min_profit_usd: f64,
+    /// Cap on estimated trade size (USD).
+    #[serde(default = "default_max_trade")]
+    pub max_trade_usd: f64,
+}
+
+fn default_min_profit() -> f64 {
+    0.50
+}
+fn default_max_trade() -> f64 {
+    25_000.0
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq, Hash, serde::Serialize)]
@@ -127,6 +181,20 @@ pub struct UniverseGroup {
     /// Explicit mints (skip symbol resolution). Prefer these once you've verified them.
     #[serde(default)]
     pub mints: Vec<String>,
+    /// CoinGecko category ids (e.g. "xstocks-ecosystem", "ondo-tokenized-assets").
+    /// Every Solana coin in them is a candidate, ranked by 24h volume. Needs an API key.
+    #[serde(default)]
+    pub categories: Vec<String>,
+    /// How many coins to take from `categories` (highest volume first).
+    #[serde(default = "default_top_n")]
+    pub top_n: usize,
+    /// Skip category coins below this 24h volume.
+    #[serde(default)]
+    pub min_coin_volume_usd: f64,
+}
+
+fn default_top_n() -> usize {
+    40
 }
 
 #[derive(Debug, Clone, Deserialize)]

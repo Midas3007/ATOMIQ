@@ -51,9 +51,26 @@ pub struct DecodedPool {
     pub fee_rate: Option<f64>,
     /// Raydium CLMM keeps its fee in a separate AmmConfig account.
     pub fee_config: Option<String>,
+    /// Active in-range liquidity L and raw sqrt price (CLMM / Whirlpool). Used to
+    /// estimate how much size a pool absorbs per % of price move. None for DLMM,
+    /// whose depth lives in separate bin-array accounts.
+    pub liquidity: Option<u128>,
+    pub sqrt_price_raw: Option<f64>,
 }
 
 impl DecodedPool {
+    /// Quote notional (raw units of the quote mint) needed to move the price by a
+    /// fraction `1.0` under a linear approximation, within the current tick range:
+    /// dy = L * d(sqrtP) ~ L * sqrtP * x/2  (quote = B),  dx = L * d(1/sqrtP) ~ L/sqrtP * x/2 (quote = A).
+    pub fn depth_raw_per_frac(&self, quote_is_b: bool) -> Option<f64> {
+        let l = self.liquidity? as f64;
+        let s = self.sqrt_price_raw?;
+        if l <= 0.0 || s <= 0.0 {
+            return None;
+        }
+        Some(if quote_is_b { l * s / 2.0 } else { l / s / 2.0 })
+    }
+
     /// Price of A in B with decimals applied (UI units).
     pub fn price_b_per_a(&self, dec_a: u8, dec_b: u8) -> f64 {
         self.price_b_per_a_raw * 10f64.powi(dec_a as i32 - dec_b as i32)
@@ -76,10 +93,7 @@ fn u128_at(d: &[u8], off: usize) -> u128 {
     u128::from_le_bytes(d[off..off + 16].try_into().unwrap())
 }
 
-fn sqrt_x64_to_price(sqrt_price_x64: u128) -> f64 {
-    let s = sqrt_price_x64 as f64 / 18_446_744_073_709_551_616.0; // 2^64
-    s * s
-}
+const TWO_64: f64 = 18_446_744_073_709_551_616.0;
 
 pub fn decode(kind: PoolKind, d: &[u8]) -> Result<DecodedPool> {
     match kind {
@@ -90,13 +104,16 @@ pub fn decode(kind: PoolKind, d: &[u8]) -> Result<DecodedPool> {
             if d.len() < 269 {
                 bail!("raydium clmm account too short: {}", d.len());
             }
+            let sqrt = u128_at(d, 253) as f64 / TWO_64;
             Ok(DecodedPool {
                 kind,
                 mint_a: pubkey_at(d, 73),
                 mint_b: pubkey_at(d, 105),
-                price_b_per_a_raw: sqrt_x64_to_price(u128_at(d, 253)),
+                price_b_per_a_raw: sqrt * sqrt,
                 fee_rate: None,
                 fee_config: Some(pubkey_at(d, 9)),
+                liquidity: Some(u128_at(d, 237)),
+                sqrt_price_raw: Some(sqrt),
             })
         }
         // Whirlpool: disc(8) config(32) bump(1) tick_spacing(2) tick_spacing_seed(2)
@@ -106,13 +123,16 @@ pub fn decode(kind: PoolKind, d: &[u8]) -> Result<DecodedPool> {
             if d.len() < 213 {
                 bail!("whirlpool account too short: {}", d.len());
             }
+            let sqrt = u128_at(d, 65) as f64 / TWO_64;
             Ok(DecodedPool {
                 kind,
                 mint_a: pubkey_at(d, 101),
                 mint_b: pubkey_at(d, 181),
-                price_b_per_a_raw: sqrt_x64_to_price(u128_at(d, 65)),
+                price_b_per_a_raw: sqrt * sqrt,
                 fee_rate: Some(u16_at(d, 45) as f64 / 1_000_000.0),
                 fee_config: None,
+                liquidity: Some(u128_at(d, 49)),
+                sqrt_price_raw: Some(sqrt),
             })
         }
         // LbPair: disc(8) StaticParameters(32: base_factor u16 @8 ... base_fee_power_factor u8 @38)
@@ -135,6 +155,8 @@ pub fn decode(kind: PoolKind, d: &[u8]) -> Result<DecodedPool> {
                 price_b_per_a_raw: (1.0 + bin_step as f64 / 10_000.0).powi(active_id),
                 fee_rate: Some(base_fee),
                 fee_config: None,
+                liquidity: None,
+                sqrt_price_raw: None,
             })
         }
     }
@@ -207,6 +229,20 @@ mod tests {
     #[test]
     fn decodes_meteora_dlmm() {
         assert_nvdax_usdc("meteora_dlmm_nvdax_usdc", PoolKind::MeteoraDlmm, Some(2.0));
+    }
+
+    #[test]
+    fn depth_matches_pool_size() {
+        // $2.6M Raydium pool vs $262k Orca pool: ~$60k vs ~$6.4k USDC per 1% move
+        let usdc_per_pct = |name: &str| {
+            let (owner, data) = fixture(name);
+            let d = decode(PoolKind::from_owner(&owner).unwrap(), &data).unwrap();
+            d.depth_raw_per_frac(true).unwrap() / 1e6 * 0.01
+        };
+        let ray = usdc_per_pct("raydium_clmm_nvdax_usdc");
+        let orca = usdc_per_pct("orca_nvdax_usdc");
+        assert!((40_000.0..90_000.0).contains(&ray), "raydium {ray}");
+        assert!((4_000.0..10_000.0).contains(&orca), "orca {orca}");
     }
 
     #[test]

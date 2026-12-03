@@ -32,6 +32,8 @@ export COINGECKO_API_KEY=...        # then set tier = "pro" in config.toml
 ./target/release/longtail watch                 # continuous; actionable spreads -> opportunities.jsonl
 ./target/release/longtail watch --feed ws       # push updates (use a Helius/QuickNode free ws URL)
 ./target/release/longtail verify-pool <ADDR>    # decode one pool, sanity-check the price
+./target/release/longtail roundtrip <MINT>      # Jupiter USDC -> token -> USDC at a ladder of sizes
+./target/release/longtail scan --verify-top 3   # also Jupiter-check the 3 best signals
 ```
 
 `RUST_LOG=debug` shows the pools that are skipped and why.
@@ -40,7 +42,7 @@ export COINGECKO_API_KEY=...        # then set tier = "pro" in config.toml
 
 | Class | Examples | Edge source | Default min net |
 |---|---|---|---|
-| `stock` | NVDAx, TSLAx, SPYx, … | Fragmented liquidity across Raydium/Orca/Meteora; pools drift when US markets are closed | 20 bps (60 bps when the market is closed) |
+| `stock` | top 60 by volume from CoinGecko categories `xstocks-ecosystem`, `ondo-tokenized-assets`, `tokenized-pre-ipo-stocks` (~590 Solana tokens) | Fragmented liquidity across Raydium/Orca/Meteora; pools drift when US markets are closed | 20 bps (60 bps when the market is closed) |
 | `fx` | EURC, USDT, PYUSD, USDG | Same stable on many pools, and EURC/USDC vs EURC/SOL triangles. Edges are small but frequent and carry low inventory risk | 4 bps |
 | `alt` | JUP, BONK, WIF, JitoSOL, mSOL | Volatile tokens and LST/SOL pools lag one another during fast moves | 25 bps |
 | `longtail` | CoinGecko trending pools (opt-in) | New pools are the most mispriced and also the most dangerous (scams, transfer taxes) | 80 bps |
@@ -48,6 +50,19 @@ export COINGECKO_API_KEY=...        # then set tier = "pro" in config.toml
 Routes: two pools with the same quote (2 swaps), or a triangular route through a QUOTE/USDC pool (3–4 swaps).
 Every route is fee-netted using fees decoded on-chain (Whirlpool `fee_rate`, the DLMM base fee,
 Raydium `AmmConfig.trade_fee_rate`).
+
+## Signal → verification pipeline
+
+1. **Scanner** flags a route when the fee-netted mid-price edge beats the class threshold, and for
+   CLMM/Whirlpool legs estimates the profit-maximising size from on-chain active liquidity
+   (`L·√P/2` per unit price move, so roughly $60k per 1% in the $2.6M NVDAx Raydium pool).
+2. **Jupiter verifier** re-checks every signal with real round-trip quotes (USDC → token → USDC, best
+   routes, a ladder of sizes) after flash-loan fee and tx cost. Verdicts go to `verified.jsonl`.
+3. **Executor** (next) turns verified round trips into one flash-loan transaction and simulates it.
+
+Early live results: mid-price signals on thin Meteora DLMM pools (JTO, BONK, BRK.Bx) were all
+rejected by Jupiter. Their active bins hold little liquidity, so the quoted edge vanishes at any
+real size. Stablecoin round trips cost about 0.5 bps, so the flash-loan fee and tx cost decide FX profitability.
 
 ## Caveats
 
