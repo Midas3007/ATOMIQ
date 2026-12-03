@@ -229,7 +229,7 @@ function sims(list) {
     list.map(x => {
       const r = x.sim;
       const res = r.success ? `<span class="badge b-ok">SUCCESS</span>` : `<span class="badge b-rev">REVERTED</span> <span class="dim">${esc(humanErr(r.error))}</span>`;
-      return `<tr><td class="dim">${ago(x.ts)}</td><td><b>${esc(x.signal.token)}</b></td><td class="r">${usd(r.size_usd)}</td>
+      return `<tr><td class="dim">${ago(x.ts)}</td><td><b>${esc(x.signal.token)}</b>${x.manual ? ` <span class="dim" title="run by hand with the simulate command, not from a signal">manual</span>` : ""}</td><td class="r">${usd(r.size_usd)}</td>
         <td class="r">${usd(r.quoted_profit_usd, 4)}</td><td>${res}</td>
         <td class="r ${r.usdc_delta >= 0 ? "pos" : "neg"}">${r.usdc_delta == null ? (r.success ? "–" : "$0 lost") : usd(r.usdc_delta, 4)}</td>
         <td class="r ${r.fits ? "" : "warn"}">${r.tx_bytes}</td><td class="r dim">${r.units_consumed ?? "–"}</td></tr>`;

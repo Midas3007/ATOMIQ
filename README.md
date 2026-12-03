@@ -41,6 +41,9 @@ cargo build --release
 ./target/release/longtail watch # open http://127.0.0.1:8787
 ```
 
+Demo video: see [docs/SUBMISSION.md](docs/SUBMISSION.md) for the link. The video is recorded from the live
+dashboard by [docs/demo/record_demo.js](docs/demo/record_demo.js), with captions read from live data.
+
 **Recommended:** a free CoinGecko Demo key (https://www.coingecko.com/en/api, about 2 minutes to get). Put it in
 `.env` with `COINGECKO_TIER=demo` and discovery takes about a minute instead of 10–15. Paid and hackathon keys use
 `COINGECKO_TIER=pro`, which is also the `config.toml` default.
@@ -77,6 +80,11 @@ each live price is compared against.
 
 Discovery refreshes every 5 minutes (`refresh_secs`). Requests are rate-limited client-side and 429s back off.
 Without a key the same on-chain endpoints are served from `api.geckoterminal.com/api/v2`.
+
+![universe: every pool per token, priced live](docs/universe.png)
+
+*The universe: tokens from CoinGecko categories, every pool from CoinGecko's on-chain API, priced live from
+Solana (◆ = pinned Jupiter quotes). Each venue chip shows the CoinGecko-vs-chain gap and swaps per hour.*
 
 ## How Solana is used
 
@@ -154,6 +162,11 @@ picking a side.
 ![cross-issuer gap](docs/cross-issuer.png)
 
 ## Signal → verification pipeline
+
+![Jupiter verdicts and an atomic simulation that reverted](docs/verification.png)
+
+*Every signal so far was rejected by Jupiter at real sizes (left). On the right, a full flash-loan
+transaction simulated on mainnet came back short, so the repay failed and everything reverted.*
 
 1. **Scanner** flags a route when the fee-netted mid-price edge beats the class threshold, and for
    CLMM/Whirlpool legs estimates the profit-maximising size from on-chain active liquidity

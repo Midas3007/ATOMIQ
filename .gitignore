@@ -2,3 +2,4 @@
 .env
 *.jsonl
 config.local.toml
+atomiq-demo.mp4

@@ -82,6 +82,9 @@ enum Cmd {
         /// round trip can repay and the full success path (repay + tip) is exercised
         #[arg(long)]
         with_usdc_buffer: bool,
+        /// Name to show on the dashboard (defaults to the shortened mint)
+        #[arg(long)]
+        symbol: Option<String>,
     },
     /// Decode one pool account and print what the scanner sees (sanity-check offsets)
     VerifyPool { address: String },
@@ -116,6 +119,7 @@ async fn main() -> Result<()> {
             mint,
             size,
             with_usdc_buffer,
+            symbol,
         } => {
             let jup = jupiter::Jupiter::new(&cfg.execution)?;
             let ex = executor::Executor::new(&cfg.execution, &rpc, &jup).await?;
@@ -126,6 +130,13 @@ async fn main() -> Result<()> {
             );
             let r = ex.simulate(&mint, size, with_usdc_buffer).await?;
             print_sim(&r);
+            // log it like the watcher does, so the dashboard's simulation panel shows it
+            if !with_usdc_buffer {
+                let token = symbol.unwrap_or_else(|| format!("{}…{}", &mint[..4], &mint[mint.len() - 4..]));
+                let line = serde_json::json!({"ts": chrono::Utc::now(), "manual": true,
+                    "signal": {"token": token, "token_mint": mint}, "sim": r});
+                append_line(&cfg.execution.simulated_jsonl, &line.to_string())?;
+            }
             Ok(())
         }
         Cmd::Roundtrip { mint, sizes } => {
@@ -205,7 +216,14 @@ async fn watch(cfg: Config, rpc: Rpc, feed: Feed, dashboard_addr: Option<String>
     let reg = Arc::new(Registry::default());
     let wake = Arc::new(Notify::new());
     let dash: dashboard::SharedFeed = Default::default();
-    dash.lock().unwrap().started = Some(chrono::Utc::now());
+    {
+        let mut d = dash.lock().unwrap();
+        d.started = Some(chrono::Utc::now());
+        let (v, s) = d.load_history(&cfg.execution.verified_jsonl, &cfg.execution.simulated_jsonl);
+        if v + s > 0 {
+            tracing::info!(verifications = v, simulations = s, "dashboard history reloaded");
+        }
+    }
     if let Some(addr) = dashboard_addr {
         tokio::spawn(dashboard::serve(
             addr,

@@ -62,6 +62,32 @@ impl Feed {
 }
 
 impl Feed {
+    /// Reload the most recent Jupiter verdicts and simulations from their .jsonl logs, so
+    /// a restart doesn't blank the feeds. Returns (verifications, simulations) loaded.
+    pub fn load_history(&mut self, verified_jsonl: &str, simulated_jsonl: &str) -> (usize, usize) {
+        fn tail(path: &str) -> Vec<Value> {
+            let Ok(text) = std::fs::read_to_string(path) else {
+                return Vec::new();
+            };
+            let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
+            lines[lines.len().saturating_sub(MAX_ITEMS)..]
+                .iter()
+                .filter_map(|l| serde_json::from_str(l).ok())
+                .collect()
+        }
+        let v = tail(verified_jsonl);
+        for x in &v {
+            let ok = x["verification"]["profitable"].as_bool().unwrap_or(false);
+            self.verification(x.clone(), ok);
+        }
+        let s = tail(simulated_jsonl);
+        for x in &s {
+            let ok = x["sim"]["success"].as_bool().unwrap_or(false);
+            self.simulation(x.clone(), ok);
+        }
+        (v.len(), s.len())
+    }
+
     /// True if Jupiter rejected this token within `cooldown_secs` and the edge hasn't
     /// grown materially since. Counts suppressed signals for the dashboard.
     pub fn suppress(&mut self, mint: &str, net_bps: f64, cooldown_secs: u64) -> bool {
@@ -307,6 +333,24 @@ fn cross_issuer(reg: &Registry, snap: &crate::registry::Snapshot) -> Vec<Value> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn history_reload_keeps_newest_first() {
+        let dir = std::env::temp_dir().join(format!("atomiq-hist-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let v = dir.join("v.jsonl");
+        std::fs::write(
+            &v,
+            "{\"ts\":\"a\",\"verification\":{\"profitable\":false}}\n\n{\"ts\":\"b\",\"verification\":{\"profitable\":true}}\nnot json\n",
+        )
+        .unwrap();
+        let mut f = Feed::default();
+        let (nv, ns) = f.load_history(v.to_str().unwrap(), dir.join("missing").to_str().unwrap());
+        assert_eq!((nv, ns), (2, 0));
+        assert_eq!(f.verifications[0]["ts"], "b");
+        assert_eq!((f.verified_total, f.verified_profitable), (2, 1));
+        std::fs::remove_dir_all(dir).ok();
+    }
 
     #[test]
     fn rejected_tokens_are_held_back_until_the_edge_grows() {
