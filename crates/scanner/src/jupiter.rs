@@ -57,15 +57,22 @@ pub struct Verification {
 
 impl Jupiter {
     pub fn new(cfg: &ExecutionConfig) -> Result<Self> {
+        let key = std::env::var(&cfg.jupiter_key_env)
+            .ok()
+            .filter(|k| !k.is_empty());
+        let mut base = cfg.jupiter_base.trim_end_matches('/').to_string();
+        if key.is_none() && base.starts_with("https://api.jup.ag") {
+            // api.jup.ag needs a key; lite-api.jup.ag is Jupiter's keyless (rate-limited) host
+            base = base.replacen("https://api.jup.ag", "https://lite-api.jup.ag", 1);
+            tracing::warn!(%base, "${} not set: using Jupiter's keyless host", cfg.jupiter_key_env);
+        }
         Ok(Self {
             http: reqwest::Client::builder()
                 .timeout(Duration::from_secs(15))
                 .user_agent("longtail-scanner/0.1")
                 .build()?,
-            base: cfg.jupiter_base.trim_end_matches('/').to_string(),
-            key: std::env::var(&cfg.jupiter_key_env)
-                .ok()
-                .filter(|k| !k.is_empty()),
+            base,
+            key,
             gap: Duration::from_millis(cfg.jupiter_min_gap_ms),
             last: Mutex::new(None),
         })

@@ -88,7 +88,18 @@ impl CoinGecko {
         let key = std::env::var(&cfg.api_key_env)
             .ok()
             .filter(|k| !k.is_empty());
-        let (base, core, auth) = match cfg.tier {
+        let tier = match (cfg.tier, &key) {
+            (CgTier::Pro | CgTier::Demo, None) => {
+                tracing::warn!(
+                    "${} not set: falling back to the keyless GeckoTerminal tier \
+                     (slower, no categories). Get a free key at https://www.coingecko.com/en/api",
+                    cfg.api_key_env
+                );
+                CgTier::Public
+            }
+            (t, _) => t,
+        };
+        let (base, core, auth) = match tier {
             CgTier::Pro => (
                 "https://pro-api.coingecko.com/api/v3/onchain",
                 Some("https://pro-api.coingecko.com/api/v3"),
@@ -116,9 +127,9 @@ impl CoinGecko {
             core: core.map(str::to_string),
             solana_mints: Mutex::new(None),
             auth,
-            // keyless GeckoTerminal allows ~30 req/min
-            gap: Duration::from_millis(if cfg.tier == CgTier::Public {
-                cfg.min_request_gap_ms.max(2_100)
+            // keyless GeckoTerminal is ~10 req/min in practice; pacing beats 429 backoff
+            gap: Duration::from_millis(if tier == CgTier::Public {
+                cfg.min_request_gap_ms.max(6_200)
             } else {
                 cfg.min_request_gap_ms
             }),

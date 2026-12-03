@@ -3,42 +3,94 @@
 A project for the **Long Tail: A Solana Hackathon** (CoinGecko API × Superteam, Dec 1–15, 2026),
 Trading & Financial Markets track.
 
-CoinGecko's on-chain API finds every liquid pool for tokenized stocks, FX stablecoins and
-alts. The scanner decodes those pools straight from Solana and prices them against each other in
-real time. When a spread beats fees, the executor (next milestone) captures it in **one atomic
-transaction**: a Kamino flash loan, two swaps, the repay and a Jito tip. If the edge is gone by the
-time it lands, the whole transaction reverts, so we never lose principal.
+**Who it's for:** solo traders and small market makers who want to capture price gaps in Solana's long
+tail (tokenized stocks, FX stablecoins, liquid alts) without risking capital on a trade that doesn't land.
+
+CoinGecko's on-chain API finds every liquid pool for each asset. ATOMIQ decodes those pools straight from
+Solana and prices them against each other in real time. Every signal is then re-checked with real Jupiter
+quotes, and survivors are built into **one atomic transaction**: a Kamino flash loan, two swaps, the repay
+and a Jito tip. That transaction is simulated against live mainnet state. If the round trip comes back
+short, the repay fails and the whole transaction reverts, so a bad trade costs nothing but the attempt.
+
+![dashboard](docs/dashboard.png)
 
 ```
-CoinGecko on-chain API ──► discovery (symbols → canonical mints → liquid pools, QUOTE/USDC rate pools)
+CoinGecko API ─────► discovery (categories/symbols → canonical mints → liquid pools, QUOTE/USDC rate pools)
                                  │
 Solana RPC (poll / ws) ──► decoders (Raydium CLMM · Orca Whirlpool · Meteora DLMM) ──► registry
                                  │
-                          spread engine (USDC-normalised, fee-netted, market-hours aware)
+                          spread engine (USDC-normalised, fee-netted, depth-sized, market-hours aware)
+                                 │  signal
+                          Jupiter round-trip verifier (real quotes, size ladder)
+                                 │  verified
+                          executor: Kamino flash loan + Jupiter legs + Jito tip → v0 tx → mainnet simulation
                                  │
-                       opportunities.jsonl ──► executor (Jupiter + Kamino + Jito)  [next]
-                                          └──► dashboard                            [next]
+                          dashboard (http://127.0.0.1:8787) · opportunities / verified / simulated .jsonl
 ```
 
 ## Quick start
 
-```bash
-cargo build --release
-# optional but recommended: the hackathon Analyst key
-export COINGECKO_API_KEY=...        # then set tier = "pro" in config.toml
+Needs Rust (https://rustup.rs). **No API keys required**: without keys ATOMIQ uses CoinGecko's keyless
+GeckoTerminal tier and Jupiter's keyless host. That mode is slower: the first discovery takes a few minutes
+because of the free rate limit, and the stock universe comes from a fixed symbol list instead of CoinGecko categories.
 
-./target/release/longtail discover              # list every pool in the universe
-./target/release/longtail scan                  # one-shot: CoinGecko vs live on-chain spreads
-./target/release/longtail watch                 # continuous; actionable spreads -> opportunities.jsonl
-                                                 #   + live dashboard at http://127.0.0.1:8787 (--no-dashboard to disable)
-./target/release/longtail watch --feed ws       # push updates (use a Helius/QuickNode free ws URL)
+```bash
+git clone https://github.com/Midas3007/ATOMIQ && cd ATOMIQ
+cp .env.example .env            # optional: add COINGECKO_API_KEY / JUPITER_API_KEY (keys stay in .env, which is gitignored)
+cargo build --release
+./target/release/longtail watch # open http://127.0.0.1:8787
+```
+
+With a CoinGecko key, set `tier = "pro"` (paid plans) or `tier = "demo"` (free Demo key) in `config.toml`.
+
+```bash
+./target/release/longtail discover              # list every pool in the universe (CoinGecko price vs live on-chain price)
+./target/release/longtail scan                  # one-shot spread scan
+./target/release/longtail scan --verify-top 3   # ... and Jupiter-check the 3 best signals
+./target/release/longtail watch                 # continuous: signals → Jupiter → simulation, + dashboard on :8787
+./target/release/longtail watch --feed ws       # push updates over accountSubscribe (use a Helius/QuickNode free ws URL)
 ./target/release/longtail verify-pool <ADDR>    # decode one pool, sanity-check the price
 ./target/release/longtail roundtrip <MINT>      # Jupiter USDC -> token -> USDC at a ladder of sizes
-./target/release/longtail scan --verify-top 3   # also Jupiter-check the 3 best signals
 ./target/release/longtail simulate <MINT> --size 500   # build the full flash-loan tx and simulate it on mainnet
 ```
 
-`RUST_LOG=debug` shows the pools that are skipped and why.
+`RUST_LOG=debug` shows the pools that are skipped and why. `cargo test` runs the decoder tests against
+recorded mainnet account fixtures, plus the instruction-layout tests.
+
+## How the CoinGecko API is used
+
+CoinGecko is the discovery and context layer: it decides *what* to watch and supplies the indexed price
+each live price is compared against.
+
+| Endpoint | Used for |
+|---|---|
+| `GET /coins/markets?category=xstocks-ecosystem` (plus `ondo-tokenized-assets`, `tokenized-pre-ipo-stocks`) | The tokenized-stock universe (about 590 Solana tokens), ranked by 24h volume, top 60 kept |
+| `GET /coins/list?include_platform=true` | Coin id → Solana mint mapping for those category coins |
+| `GET /onchain/search/pools?network=solana` | Resolving symbols (USDT, PYUSD, JUP, JitoSOL…) to canonical mints. The mint with the most **24h volume** wins, which defeats copycat tokens that spoof liquidity |
+| `GET /onchain/networks/solana/tokens/{mint}/pools` | Every pool per token: DEX, quote token, reserve, 24h volume, prices. Filtered by liquidity and routable quote (USDC/USDT/SOL) |
+| `GET /onchain/networks/solana/trending_pools` | Optional long-tail mode (off by default) |
+| Pool `base/quote_token_price_usd`, `reserve_in_usd`, `volume_usd.h24` | The "CG vs chain" gap on the dashboard, liquidity filters, universe ranking |
+
+Discovery refreshes every 5 minutes (`refresh_secs`). Requests are rate-limited client-side and 429s back off.
+Without a key the same on-chain endpoints are served from `api.geckoterminal.com/api/v2`.
+
+## How Solana is used
+
+* **Pool state, decoded directly:** Raydium CLMM, Orca Whirlpool and Meteora DLMM accounts are read with
+  `getMultipleAccounts` (or streamed with `accountSubscribe`) and decoded byte by byte into price, fee
+  and active liquidity. Offsets are verified against mainnet fixtures in `crates/scanner/tests/fixtures`.
+* **Fees from chain, not guesses:** Whirlpool `fee_rate`, Raydium `AmmConfig.trade_fee_rate`, the DLMM base fee.
+* **Kamino Lend:** the USDC reserve is decoded on-chain (available liquidity, flash-loan fee), and
+  `flash_borrow_reserve_liquidity` / `flash_repay_reserve_liquidity` instructions are built by hand.
+* **Versioned transactions:** v0 messages with Jupiter's address lookup tables, compute-budget instructions
+  and a Jito tip, checked against the 1,232-byte limit, then run through `simulateTransaction`. The USDC
+  balance before and after is read from the simulation.
+* **Token-2022 awareness:** xStocks use the scaled-UI-amount extension. See the caveats.
+
+## Data attribution
+
+Price and market data provided by [CoinGecko](https://www.coingecko.com/en/api/). On-chain pool data provided by
+[GeckoTerminal](https://www.geckoterminal.com). The dashboard shows this attribution next to the data it covers.
 
 ## What it scans (and how each makes money)
 
@@ -87,12 +139,13 @@ real size. Stablecoin round trips cost about 0.5 bps, so the flash-loan fee and 
 
 ## Caveats
 
-* `net_bps` comes from **mid prices**, so it ignores price impact. Treat it as an upper bound. The executor
-  will size each trade with real Jupiter quotes and simulate it before sending.
+* `net_bps` comes from **mid prices**, so it ignores price impact. Treat it as an upper bound. That's why
+  nothing is acted on until Jupiter quotes at real sizes confirm it and the full transaction simulates.
 * Copycat tokens reuse symbols and can spoof `reserve_in_usd` (a fake EURC claimed $430M). Symbols resolve
   by 24h volume, but pin verified mints in `config.toml` (EURC already is).
-* CoinGecko prices lag. In testing, the CoinGecko spread across NVDAx pools looked like about 50 bps while the
-  live on-chain spread was about 4 bps. That gap is why the live decoders exist.
+* CoinGecko's indexed pool prices differ from the live mid (the median gap is about 20 bps, often close to the pool fee,
+  consistent with traded prices sitting on one side of mid). In testing, the CoinGecko spread across NVDAx pools looked
+  like about 50 bps while the live on-chain spread was about 4 bps. That gap is why the live decoders exist.
 * Pools on unsupported programs (Raydium CPMM/AMM v4, Meteora DAMM, forks like Byreal) are
   discovered and shown with CoinGecko prices only; the live engine skips them.
 * xStocks are Token-2022 tokens. Pool-vs-pool comparisons in raw units are unaffected by the
@@ -105,6 +158,8 @@ real size. Stablecoin round trips cost about 0.5 bps, so the flash-loan fee and 
 - [x] Executor: Jupiter swap instructions for both legs + Kamino `flash_borrow`/`flash_repay` + Jito tip,
       compiled to v0 with ALTs, simulated on mainnet
 - [ ] Live sending: sign with the bot keypair, submit as a Jito bundle (off by default)
-- [ ] Dashboard: live spreads, the CoinGecko vs on-chain gap, a cross-issuer view (xStocks vs Ondo), landed bundles
+- [x] Dashboard: live spread radar, Jupiter verdicts, simulations, universe with the CoinGecko vs on-chain gap
+- [x] Runs without API keys (keyless CoinGecko/GeckoTerminal + Jupiter fallbacks)
+- [ ] Cross-issuer view (xStocks vs Ondo), landed bundles
 - [ ] Optional Pinocchio guard program (profit assertion plus conditional tip)
 - [ ] Decoders for Raydium CPMM / Meteora DAMM v2

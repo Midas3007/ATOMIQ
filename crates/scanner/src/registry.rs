@@ -3,7 +3,7 @@
 
 use crate::coingecko::PoolInfo;
 use crate::config::AssetClass;
-use crate::dex::{self, DecodedPool, PoolKind, USDC};
+use crate::dex::{self, DecodedPool, DlmmBook, PoolKind, USDC};
 use crate::rpc::Rpc;
 use anyhow::Result;
 use chrono::{DateTime, Utc};
@@ -60,6 +60,8 @@ pub struct Registry {
     pub clmm_fees: DashMap<String, f64>,
     /// quote mint -> best QUOTE/USDC pool address
     pub rate_pools: DashMap<String, String>,
+    /// Meteora DLMM pool -> executable top of book + depth from its bin arrays
+    pub dlmm_books: DashMap<String, DlmmBook>,
     /// bumps whenever the set of pools changes (websocket task resubscribes on change)
     pub generation: AtomicU64,
 }
@@ -214,6 +216,43 @@ impl Registry {
         }
     }
 
+    /// Refresh DLMM books: fetch the bin arrays around each live DLMM pool's active bin
+    /// (previous, current, next array, so ±70 bins at least) in one batched call.
+    pub async fn refresh_dlmm_books(&self, rpc: &Rpc) -> Result<()> {
+        let mut want: Vec<(String, i32, u16, usize)> = Vec::new();
+        let mut addrs: Vec<String> = Vec::new();
+        for p in self.pools.iter() {
+            let Some((active, step)) = p.live.as_ref().and_then(|l| l.decoded.active_bin) else {
+                continue;
+            };
+            let idx = dex::dlmm_bin_array_index(active);
+            want.push((p.key().clone(), active, step, addrs.len()));
+            for i in idx - 1..=idx + 1 {
+                addrs.push(dex::dlmm_bin_array_address(p.key(), i)?);
+            }
+        }
+        if addrs.is_empty() {
+            return Ok(());
+        }
+        let (_, accts) = rpc.get_multiple(&addrs).await?;
+        for (pool, active, step, at) in want {
+            let arrays: Vec<&[u8]> = accts[at..at + 3]
+                .iter()
+                .flatten()
+                .map(|a| a.data.as_slice())
+                .collect();
+            match dex::dlmm_book(active, step, &arrays) {
+                Some(b) => {
+                    self.dlmm_books.insert(pool, b);
+                }
+                None => {
+                    self.dlmm_books.remove(&pool);
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Lock-free copy of the state for the spread engine (avoids holding DashMap
     /// shard locks across nested lookups).
     pub fn snapshot(&self) -> Snapshot {
@@ -233,6 +272,11 @@ impl Registry {
                 .iter()
                 .map(|r| (r.key().clone(), r.value().clone()))
                 .collect(),
+            dlmm_books: self
+                .dlmm_books
+                .iter()
+                .map(|r| (r.key().clone(), *r.value()))
+                .collect(),
         }
     }
 }
@@ -241,16 +285,19 @@ pub struct Snapshot {
     pub pools: HashMap<String, Pool>,
     pub decimals: HashMap<String, u8>,
     pub rate_pools: HashMap<String, String>,
+    pub dlmm_books: HashMap<String, DlmmBook>,
 }
 
 impl Snapshot {
     /// Live mid price of `token` in units of the other side (UI units), from decoded state.
+    /// For DLMM pools this is the mid between the real bid and ask bins, not the active bin.
     pub fn live_price(&self, p: &Pool, token: &str) -> Option<f64> {
         let live = p.live.as_ref()?;
         let d = &live.decoded;
         let da = *self.decimals.get(&d.mint_a)?;
         let db = *self.decimals.get(&d.mint_b)?;
-        let b_per_a = d.price_b_per_a(da, db);
+        let raw = self.dlmm_book(p).map_or(d.price_b_per_a_raw, |b| b.mid_raw);
+        let b_per_a = raw * 10f64.powi(da as i32 - db as i32);
         if !b_per_a.is_finite() || b_per_a <= 0.0 {
             return None;
         }
@@ -263,8 +310,32 @@ impl Snapshot {
         }
     }
 
+    /// The DLMM book for this pool, only if it was built for the pool's current active bin.
+    pub fn dlmm_book(&self, p: &Pool) -> Option<&DlmmBook> {
+        let (active, _) = p.live.as_ref()?.decoded.active_bin?;
+        self.dlmm_books
+            .get(&p.info.address)
+            .filter(|b| b.active_id == active)
+    }
+
+    /// Cost of trading through the pool: swap fee, plus for DLMM the half-spread between
+    /// the real bid and ask bins. With no fresh book, assume a one-sided active bin
+    /// (half a bin step), the conservative case.
+    pub fn live_cost(&self, p: &Pool) -> Option<f64> {
+        let live = p.live.as_ref()?;
+        Some(match live.decoded.active_bin {
+            None => live.fee,
+            Some((_, step)) => {
+                live.fee
+                    + self
+                        .dlmm_book(p)
+                        .map_or(step as f64 / 20_000.0, |b| b.half_spread)
+            }
+        })
+    }
+
     /// USD notional that moves this pool's price by 1.0 (100%) under the linear
-    /// approximation; divide by 100 for "USD per 1% move". None if unknown (DLMM).
+    /// approximation; divide by 100 for "USD per 1% move". None if unknown.
     pub fn depth_usd_per_frac(&self, p: &Pool, token: &str) -> Option<f64> {
         let d = &p.live.as_ref()?.decoded;
         let (quote, quote_is_b) = if token == d.mint_a {
@@ -272,7 +343,12 @@ impl Snapshot {
         } else {
             (&d.mint_a, false)
         };
-        let raw = d.depth_raw_per_frac(quote_is_b)?;
+        let raw = match self.dlmm_book(p) {
+            // book depth is in Y (= B) raw; convert to A raw when the quote is A
+            Some(b) if quote_is_b => b.depth_y_per_frac,
+            Some(b) => b.depth_y_per_frac / b.mid_raw,
+            None => d.depth_raw_per_frac(quote_is_b)?,
+        };
         let dec = *self.decimals.get(quote)?;
         let (rate, _) = self.usdc_rate(quote, true)?;
         Some(raw / 10f64.powi(dec as i32) * rate)

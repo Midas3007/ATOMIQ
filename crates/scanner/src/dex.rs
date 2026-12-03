@@ -56,6 +56,9 @@ pub struct DecodedPool {
     /// whose depth lives in separate bin-array accounts.
     pub liquidity: Option<u128>,
     pub sqrt_price_raw: Option<f64>,
+    /// Meteora DLMM: (active bin id, bin step in bps). Depth and the real bid/ask live in
+    /// separate bin-array accounts, see [`dlmm_book`].
+    pub active_bin: Option<(i32, u16)>,
 }
 
 impl DecodedPool {
@@ -114,6 +117,7 @@ pub fn decode(kind: PoolKind, d: &[u8]) -> Result<DecodedPool> {
                 fee_config: Some(pubkey_at(d, 9)),
                 liquidity: Some(u128_at(d, 237)),
                 sqrt_price_raw: Some(sqrt),
+                active_bin: None,
             })
         }
         // Whirlpool: disc(8) config(32) bump(1) tick_spacing(2) tick_spacing_seed(2)
@@ -133,6 +137,7 @@ pub fn decode(kind: PoolKind, d: &[u8]) -> Result<DecodedPool> {
                 fee_config: None,
                 liquidity: Some(u128_at(d, 49)),
                 sqrt_price_raw: Some(sqrt),
+                active_bin: None,
             })
         }
         // LbPair: disc(8) StaticParameters(32: base_factor u16 @8 ... base_fee_power_factor u8 @38)
@@ -157,6 +162,7 @@ pub fn decode(kind: PoolKind, d: &[u8]) -> Result<DecodedPool> {
                 fee_config: None,
                 liquidity: None,
                 sqrt_price_raw: None,
+                active_bin: Some((active_id, bin_step)),
             })
         }
     }
@@ -177,6 +183,110 @@ pub fn decode_mint_decimals(d: &[u8]) -> Result<u8> {
         bail!("mint account too short: {}", d.len());
     }
     Ok(d[44])
+}
+
+// ---------------------------------------------------------------------------------------
+// Meteora DLMM bin arrays
+// ---------------------------------------------------------------------------------------
+
+pub const DLMM_BINS_PER_ARRAY: i64 = 70;
+const BIN_ARRAY_HEADER: usize = 56; // disc 8 · index i64 @8 · version u8 @16 · pad 7 · lb_pair @24
+const BIN_SIZE: usize = 144; // amount_x u64 @0 · amount_y u64 @8 · price u128 (Q64) @16 · ...
+
+/// Which bin array holds `bin_id` (floor division, so bin -1 is in array -1).
+pub fn dlmm_bin_array_index(bin_id: i32) -> i64 {
+    (bin_id as i64).div_euclid(DLMM_BINS_PER_ARRAY)
+}
+
+/// PDA of a bin array: seeds ["bin_array", lb_pair, index as i64 LE].
+pub fn dlmm_bin_array_address(lb_pair: &str, index: i64) -> Result<String> {
+    use std::str::FromStr;
+    let program = solana_sdk::pubkey::Pubkey::from_str(METEORA_DLMM)?;
+    let pair = solana_sdk::pubkey::Pubkey::from_str(lb_pair)?;
+    let (pda, _) = solana_sdk::pubkey::Pubkey::find_program_address(
+        &[b"bin_array", pair.as_ref(), &index.to_le_bytes()],
+        &program,
+    );
+    Ok(pda.to_string())
+}
+
+/// The executable top of a DLMM book. Inside a bin the price is fixed, so the real ask is
+/// the first bin at or above the active one that still holds token X, and the real bid the
+/// first bin at or below that holds token Y. When the active bin is one-sided, the ask
+/// and bid are a whole bin apart, and pricing the pool at the active bin would invent an
+/// edge of up to one bin step.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct DlmmBook {
+    pub active_id: i32,
+    pub bid_bin: i32,
+    pub ask_bin: i32,
+    /// Raw price (Y per X) halfway between bid and ask (geometric).
+    pub mid_raw: f64,
+    /// ask/mid - 1: what crossing the book costs on top of the swap fee.
+    pub half_spread: f64,
+    /// Y raw units absorbed per fractional price move (the thinner of the two sides),
+    /// comparable to [`DecodedPool::depth_raw_per_frac`] for CLMMs.
+    pub depth_y_per_frac: f64,
+}
+
+/// Build the book from the bin arrays around the active bin (any order; non-arrays ignored).
+pub fn dlmm_book(active_id: i32, bin_step: u16, arrays: &[&[u8]]) -> Option<DlmmBook> {
+    let step = bin_step as f64 / 10_000.0;
+    let price = |b: i32| (1.0 + step).powi(b);
+    let mut bins: std::collections::HashMap<i32, (f64, f64)> = Default::default();
+    for d in arrays {
+        if d.len() < BIN_ARRAY_HEADER + DLMM_BINS_PER_ARRAY as usize * BIN_SIZE {
+            continue;
+        }
+        let index = i64::from_le_bytes(d[8..16].try_into().ok()?);
+        for i in 0..DLMM_BINS_PER_ARRAY as usize {
+            let o = BIN_ARRAY_HEADER + i * BIN_SIZE;
+            let x = u64::from_le_bytes(d[o..o + 8].try_into().ok()?) as f64;
+            let y = u64::from_le_bytes(d[o + 8..o + 16].try_into().ok()?) as f64;
+            bins.insert((index * DLMM_BINS_PER_ARRAY + i as i64) as i32, (x, y));
+        }
+    }
+    // Ignore dust: a bin counts only if it holds at least 0.1% of the largest bin's value.
+    let value = |b: i32, (x, y): (f64, f64)| x * price(b) + y;
+    let biggest = bins.iter().map(|(b, v)| value(*b, *v)).fold(0.0, f64::max);
+    if biggest <= 0.0 {
+        return None;
+    }
+    let dust = biggest * 1e-3;
+    let ask_bin = (active_id..active_id + 140)
+        .take_while(|b| bins.contains_key(b))
+        .find(|b| bins[b].0 * price(*b) >= dust)?;
+    let bid_bin = (active_id - 140..=active_id)
+        .rev()
+        .take_while(|b| bins.contains_key(b))
+        .find(|b| bins[b].1 >= dust)?;
+    if bid_bin > ask_bin {
+        return None;
+    }
+    let mid_raw = (price(bid_bin) * price(ask_bin)).sqrt();
+    // Liquidity a 1% move crosses on each side, in Y raw, divided by the move it covers.
+    let n = ((1.01f64).ln() / (1.0 + step).ln()).ceil().max(1.0) as i32;
+    let side = |bins_iter: Vec<i32>, f: &dyn Fn(i32, (f64, f64)) -> f64| -> Option<f64> {
+        let present: Vec<i32> = bins_iter
+            .into_iter()
+            .take_while(|b| bins.contains_key(b))
+            .collect();
+        if present.is_empty() {
+            return None;
+        }
+        let total: f64 = present.iter().map(|b| f(*b, bins[b])).sum();
+        Some(total / ((1.0 + step).powi(present.len() as i32) - 1.0))
+    };
+    let ask = side((ask_bin..ask_bin + n).collect(), &|b, (x, _)| x * price(b))?;
+    let bid = side((bid_bin - n + 1..=bid_bin).rev().collect(), &|_, (_, y)| y)?;
+    Some(DlmmBook {
+        active_id,
+        bid_bin,
+        ask_bin,
+        mid_raw,
+        half_spread: price(ask_bin) / mid_raw - 1.0,
+        depth_y_per_frac: ask.min(bid),
+    })
 }
 
 #[cfg(test)]
@@ -250,5 +360,68 @@ mod tests {
         assert!(decode(PoolKind::RaydiumClmm, &[0u8; 100]).is_err());
         assert!(decode(PoolKind::OrcaWhirlpool, &[0u8; 100]).is_err());
         assert!(decode(PoolKind::MeteoraDlmm, &[0u8; 100]).is_err());
+    }
+
+    #[test]
+    fn dlmm_bin_array_pda_matches_mainnet() {
+        // index -2 of the JUP/USDC pool, as returned by getProgramAccounts
+        assert_eq!(dlmm_bin_array_index(-77), -2);
+        assert_eq!(dlmm_bin_array_index(-1), -1);
+        assert_eq!(dlmm_bin_array_index(69), 0);
+        assert_eq!(
+            dlmm_bin_array_address("AUgbdzNob9S8MiVHm4Qruqz3VsZGoqtMZnSzv45juDbL", -2).unwrap(),
+            "8Uxe8NSv4eWhJCPBewAHcYFPX5sJSfcNFjAn3vgp7jNS"
+        );
+    }
+
+    fn synthetic_array(index: i64, bins: &[(i32, u64, u64)]) -> Vec<u8> {
+        let mut d = vec![0u8; BIN_ARRAY_HEADER + DLMM_BINS_PER_ARRAY as usize * BIN_SIZE];
+        d[8..16].copy_from_slice(&index.to_le_bytes());
+        for &(b, x, y) in bins {
+            let o = BIN_ARRAY_HEADER + (b as i64 - index * DLMM_BINS_PER_ARRAY) as usize * BIN_SIZE;
+            d[o..o + 8].copy_from_slice(&x.to_le_bytes());
+            d[o + 8..o + 16].copy_from_slice(&y.to_le_bytes());
+        }
+        d
+    }
+
+    #[test]
+    fn dlmm_book_two_sided_active_bin_has_no_spread() {
+        let a = synthetic_array(0, &[(9, 0, 500), (10, 100, 100), (11, 400, 0)]);
+        let b = dlmm_book(10, 100, &[&a]).unwrap();
+        assert_eq!((b.bid_bin, b.ask_bin), (10, 10));
+        assert!(b.half_spread.abs() < 1e-12);
+        assert!((b.mid_raw - 1.01f64.powi(10)).abs() < 1e-9);
+    }
+
+    #[test]
+    fn dlmm_book_one_sided_active_bin_charges_half_a_bin() {
+        // active bin 10 holds only Y (and X dust): the real ask is bin 11
+        let a = synthetic_array(0, &[(9, 0, 500_000), (10, 1, 1_000_000), (11, 400_000, 0)]);
+        let b = dlmm_book(10, 100, &[&a]).unwrap();
+        assert_eq!((b.bid_bin, b.ask_bin), (10, 11));
+        assert!((b.half_spread - (1.01f64.sqrt() - 1.0)).abs() < 1e-12);
+    }
+
+    #[test]
+    fn dlmm_book_from_mainnet_jup_usdc() {
+        let (_, pool) = fixture("meteora_dlmm_jup_usdc");
+        let (_, arr) = fixture("meteora_dlmm_jup_usdc_bin_array_m2");
+        let d = decode(PoolKind::MeteoraDlmm, &pool).unwrap();
+        let (active, step) = d.active_bin.unwrap();
+        assert_eq!((active, step), (-77, 200));
+        let b = dlmm_book(active, step, &[&arr]).unwrap();
+        // active bin holds ~$274 USDC and 0.0002 JUP: bid there, ask one 2% bin higher
+        assert_eq!((b.bid_bin, b.ask_bin), (-77, -76));
+        assert!(
+            (b.half_spread * 1e4 - 99.5).abs() < 0.5,
+            "{}",
+            b.half_spread
+        );
+        // JUP and USDC both have 6 decimals: raw == UI. ~$137 per 1% (bid side is thinner)
+        let usd_per_pct = b.depth_y_per_frac / 1e6 / 100.0;
+        assert!((130.0..145.0).contains(&usd_per_pct), "{usd_per_pct}");
+        // the phantom edge: active-bin price sits ~1% below the real mid
+        assert!((b.mid_raw / d.price_b_per_a_raw - 1.0 - 0.00995).abs() < 1e-4);
     }
 }

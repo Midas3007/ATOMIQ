@@ -209,6 +209,10 @@ pub struct UniverseGroup {
     /// Every Solana coin in them is a candidate, ranked by 24h volume. Needs an API key.
     #[serde(default)]
     pub categories: Vec<String>,
+    /// Resolved by symbol search only when `categories` can't be loaded (keyless tier),
+    /// so the scanner still covers the main tokenized stocks without an API key.
+    #[serde(default)]
+    pub fallback_symbols: Vec<String>,
     /// How many coins to take from `categories` (highest volume first).
     #[serde(default = "default_top_n")]
     pub top_n: usize,

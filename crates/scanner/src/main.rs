@@ -96,6 +96,7 @@ async fn main() -> Result<()> {
         .with_target(false)
         .init();
 
+    load_dotenv();
     let cli = Cli::parse();
     let cfg = Config::load(&cli.config)?;
     let rpc = Rpc::new(&cfg.rpc.http_url)?;
@@ -192,6 +193,9 @@ async fn poll_once(rpc: &Rpc, reg: &Registry) -> Result<()> {
             reg.apply_account(a, kind, &acct.data, slot);
         }
     }
+    if let Err(e) = reg.refresh_dlmm_books(rpc).await {
+        tracing::warn!(error = %e, "DLMM bin arrays refresh failed");
+    }
     Ok(())
 }
 
@@ -202,7 +206,12 @@ async fn watch(cfg: Config, rpc: Rpc, feed: Feed, dashboard_addr: Option<String>
     let dash: dashboard::SharedFeed = Default::default();
     dash.lock().unwrap().started = Some(chrono::Utc::now());
     if let Some(addr) = dashboard_addr {
-        tokio::spawn(dashboard::serve(addr, reg.clone(), cfg.clone(), dash.clone()));
+        tokio::spawn(dashboard::serve(
+            addr,
+            reg.clone(),
+            cfg.clone(),
+            dash.clone(),
+        ));
     }
 
     // Task A: CoinGecko discovery loop
@@ -236,6 +245,18 @@ async fn watch(cfg: Config, rpc: Rpc, feed: Feed, dashboard_addr: Option<String>
     match feed {
         Feed::Ws => {
             tokio::spawn(ws::run(cfg.rpc.ws_url.clone(), reg.clone(), wake.clone()));
+            // DLMM depth lives in bin arrays the ws feed doesn't subscribe to: poll them.
+            let (reg, rpc, wake) = (reg.clone(), rpc.clone(), wake.clone());
+            tokio::spawn(async move {
+                let mut tick = tokio::time::interval(Duration::from_secs(3));
+                loop {
+                    tick.tick().await;
+                    match reg.refresh_dlmm_books(&rpc).await {
+                        Ok(()) => wake.notify_one(),
+                        Err(e) => tracing::warn!(error = %e, "DLMM bin arrays refresh failed"),
+                    }
+                }
+            });
         }
         Feed::Poll => {
             let (reg, rpc, wake, ms) = (reg.clone(), rpc.clone(), wake.clone(), cfg.rpc.poll_ms);
@@ -332,7 +353,9 @@ async fn watch(cfg: Config, rpc: Rpc, feed: Feed, dashboard_addr: Option<String>
                 }
                 let line =
                     serde_json::json!({"ts": chrono::Utc::now(), "signal": o, "verification": v});
-                dash.lock().unwrap().verification(line.clone(), v.profitable);
+                dash.lock()
+                    .unwrap()
+                    .verification(line.clone(), v.profitable);
                 if let Err(e) = append_line(&cfg.execution.verified_jsonl, &line.to_string()) {
                     tracing::warn!(error = %e, "writing verified.jsonl");
                 }
@@ -542,4 +565,25 @@ async fn verify_pool(rpc: &Rpc, address: &str) -> Result<()> {
     println!("          1 B = {:.8} A", 1.0 / d.price_b_per_a(da, db));
     println!("fee       {:.2} bps", fee * 1e4);
     Ok(())
+}
+
+/// Load `KEY=value` lines from `./.env` (gitignored) without overriding variables that
+/// are already set. Keeps API keys out of config.toml and out of the repo.
+fn load_dotenv() {
+    let Ok(text) = std::fs::read_to_string(".env") else {
+        return;
+    };
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let line = line.strip_prefix("export ").unwrap_or(line);
+        if let Some((k, v)) = line.split_once('=') {
+            let (k, v) = (k.trim(), v.trim().trim_matches('"').trim_matches('\''));
+            if !k.is_empty() && std::env::var_os(k).is_none() {
+                std::env::set_var(k, v);
+            }
+        }
+    }
 }

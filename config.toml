@@ -42,6 +42,9 @@ class = "stock"
 categories = ["xstocks-ecosystem", "ondo-tokenized-assets", "tokenized-pre-ipo-stocks"]
 top_n = 60
 min_coin_volume_usd = 50000
+# Used only without an API key (categories need one). Resolved by on-chain pool search,
+# canonical mint = highest 24h volume, so copycats are ignored.
+fallback_symbols = ["NVDAx", "TSLAx", "SPYx", "AAPLx", "CRCLx", "METAx", "GOOGLx", "MSTRx", "COINx", "HOODx", "QQQx", "AMZNx", "GLDx"]
 
 # ---- FX / stablecoins: same-asset pools across venues + cross-quote triangles ----
 [[universe]]

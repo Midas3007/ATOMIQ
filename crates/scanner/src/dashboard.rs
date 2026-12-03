@@ -125,9 +125,11 @@ pub fn build_state(reg: &Registry, cfg: &Config, feed: &SharedFeed) -> Value {
         e["volume_24h_usd"] =
             json!(e["volume_24h_usd"].as_f64().unwrap_or(0.0) + p.info.volume_24h_usd);
         if let Some(v) = e["venues"].as_array_mut() {
-            v.push(json!({"dex": p.info.dex_id, "quote": p.quote_symbol(), "pool": p.info.address,
+            v.push(
+                json!({"dex": p.info.dex_id, "quote": p.quote_symbol(), "pool": p.info.address,
                           "reserve_usd": p.info.reserve_usd, "live": live_px.is_some(),
-                          "cg_vs_live_bps": gap_bps}));
+                          "cg_vs_live_bps": gap_bps}),
+            );
         }
     }
     gaps.sort_by(f64::total_cmp);

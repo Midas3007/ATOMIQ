@@ -23,14 +23,18 @@ impl Sink {
     }
 
     /// Appends actionable opportunities, deduped per (token, buy, sell) route unless
-    /// the edge moved by more than 5 bps.
+    /// the edge moved by more than max(5 bps, 15%).
     pub fn record(&mut self, opps: &[Opportunity]) -> Result<Vec<Opportunity>> {
         let mut file = None;
         let mut recorded = Vec::new();
         for o in opps.iter().filter(|o| o.actionable) {
             let key = format!("{}:{}:{}", o.token_mint, o.buy.pool, o.sell.pool);
             if let Some((t, bps)) = self.last.get(&key) {
-                if t.elapsed() < self.dedupe && (o.net_bps - bps).abs() < 5.0 {
+                // re-record only if the edge moved materially: 5 bps or 15% of it, whichever is larger
+                // (a 170 bps edge on a SOL-quoted pool jitters by more than 5 bps every poll)
+                if t.elapsed() < self.dedupe
+                    && (o.net_bps - bps).abs() < (0.15 * bps.abs()).max(5.0)
+                {
                     continue;
                 }
             }

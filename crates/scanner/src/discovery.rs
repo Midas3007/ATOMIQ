@@ -65,18 +65,29 @@ impl<'a> Discovery<'a> {
             for m in &group.mints {
                 targets.push((group.class, m.clone()));
             }
+            let mut symbols: Vec<&String> = group.symbols.iter().collect();
             if !group.categories.is_empty() {
                 let mut coins = Vec::new();
+                let mut loaded = 0;
                 for cat in &group.categories {
                     match self.cg.category_solana_coins(cat).await {
                         Ok(c) => {
                             tracing::info!(category = %cat, solana_coins = c.len(), "category loaded");
                             coins.extend(c);
+                            loaded += 1;
                         }
                         Err(e) => {
                             tracing::warn!(category = %cat, error = %e, "category fetch failed")
                         }
                     }
+                }
+                if loaded == 0 && !group.fallback_symbols.is_empty() {
+                    tracing::warn!(
+                        class = group.class.as_str(),
+                        n = group.fallback_symbols.len(),
+                        "categories unavailable; using fallback_symbols"
+                    );
+                    symbols.extend(group.fallback_symbols.iter());
                 }
                 coins.sort_by(|a, b| b.volume_24h_usd.total_cmp(&a.volume_24h_usd));
                 let mut taken = BTreeSet::new();
@@ -91,7 +102,7 @@ impl<'a> Discovery<'a> {
                     targets.push((group.class, c.mint));
                 }
             }
-            for sym in &group.symbols {
+            for sym in symbols {
                 if let Some(m) = self.resolved.get(sym) {
                     targets.push((group.class, m.clone()));
                     continue;

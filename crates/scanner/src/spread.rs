@@ -85,7 +85,7 @@ fn price_leg(snap: &Snapshot, p: &Pool, source: Source) -> Option<Quote> {
             if (Utc::now() - live.at).num_seconds() > MAX_STALENESS_SECS {
                 return None;
             }
-            (snap.live_price(p, token)?, live.fee)
+            (snap.live_price(p, token)?, snap.live_cost(p)?)
         }
         Source::CoinGecko => {
             // CoinGecko gives USD directly; express it "in quote" so the conversion below is uniform.
