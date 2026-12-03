@@ -132,7 +132,7 @@
 
   <footer>
     Powered by <a href="https://www.coingecko.com/en/api/" target="_blank" rel="noopener">CoinGecko API</a> · Solana · Jupiter · Kamino · Jito.
-    Simulation mode: nothing is signed or sent. All numbers on this page are live pipeline output.
+    Live trading is switched off for now: every trade is tested on mainnet state before anything is sent. All numbers on this page are live pipeline output.
   </footer>
 </div>
 
@@ -173,7 +173,7 @@ function funnel(s) {
     [st.verified_profitable, "profitable on Jupiter", "after flash fee and tx cost"],
     [st.simulated_total, "simulated", "full flash-loan tx on mainnet state"],
     [st.simulated_success, "simulation succeeded", "repay covered, tip paid"],
-    [0, "sent", "simulation mode: nothing is signed"],
+    [0, "sent", "live trading switched off for now"],
   ];
   const c = st.closest;
   $("closest").innerHTML = c ? `Closest call since start: <b>${esc(c.route.token)}</b> ${esc(c.route.buy.dex)}/${esc(c.route.buy.quote)} → ${esc(c.route.sell.dex)}/${esc(c.route.sell.quote)},

@@ -108,7 +108,8 @@ time. Showing that safely is the point of a scanner that verifies before it trad
 - Each signal shows pool activity (last trade, trades per hour), so a stale pool is visible at a glance.
 - Suspect gaps are flagged, and tokens Jupiter rejected are held back for 15 minutes unless the edge grows.
 - Stock pools are marked when US markets are closed.
-- Live sending is off. Nothing is signed or sent. API keys live only in the environment.
+- Live trading is switched off for now: every trade is simulated against mainnet state before anything would be
+  sent, and sending goes live once the bot wallet is funded. API keys live only in the environment, never in the repo.
 
 ## What's next
 

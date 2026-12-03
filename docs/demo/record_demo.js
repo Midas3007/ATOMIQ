@@ -158,7 +158,7 @@ function parseSim(t) {
   // 9. close
   await cap(null);
   await card(`<h1 style="font-size:96px">ATOMIQ</h1>
-    <div class="sub">Open source · runs with no API keys · simulation only, nothing sent</div>
+    <div class="sub">Open source · API keys optional: judges can run it in one command · live trading switched off for now: every trade is tested before it’s sent</div>
     <div class="small" style="font-size:36px;color:#dfe8f3">github.com/Midas3007/ATOMIQ</div>
     <div class="small">Price data by CoinGecko · On-chain data provided by GeckoTerminal</div>`);
   await sleep(9000);

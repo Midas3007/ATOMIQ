@@ -46,8 +46,9 @@ cargo build --release
 Film: a 108-second explainer in 16:9 and 9:16, made in code with an original score ([docs/film](docs/film)).
 Logo files: [docs/brand](docs/brand).
 
-Demo video: see [docs/SUBMISSION.md](docs/SUBMISSION.md) for the link. The video is recorded from the live
-dashboard by [docs/demo/record_demo.js](docs/demo/record_demo.js), with captions read from live data.
+Product demo: a 112-second walkthrough of the live dashboard in 16:9 and 9:16, with captions read from a live capture
+and an original lo-fi score ([docs/demo-film](docs/demo-film), script in [docs/DEMO_SCRIPT.md](docs/DEMO_SCRIPT.md)).
+See [docs/SUBMISSION.md](docs/SUBMISSION.md) for the link.
 
 **Recommended:** a free CoinGecko Demo key (https://www.coingecko.com/en/api, about 2 minutes to get). Put it in
 `.env` with `COINGECKO_TIER=demo` and discovery takes about a minute instead of 10–15. Paid and hackathon keys use
@@ -192,7 +193,7 @@ transaction simulated on mainnet came back short, so the repay failed and everyt
    * If the round trip comes back short, `flash_repay` fails and **the whole transaction reverts**.
      Keep the bot wallet's USDC at zero and a losing trade cannot touch principal.
    * Until the bot wallet holds SOL, simulations impersonate a funded mainnet account with
-     `sigVerify: false`. Nothing is signed or sent. `--with-usdc-buffer` picks an account
+     `sigVerify: false`, so nothing is signed or sent until live trading is switched on. `--with-usdc-buffer` picks an account
      that holds USDC so the full success path (repay + tip) can be exercised.
 
    Verified on mainnet state: typical txs are 9 instructions and 900–1,050 bytes (limit 1,232),

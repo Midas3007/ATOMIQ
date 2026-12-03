@@ -1,38 +1,48 @@
-# ATOMIQ demo video: script
+# ATOMIQ product demo: script
 
-The video (about 2 min 26 s) was recorded automatically from the live dashboard by
-[`demo/record_demo.js`](demo/record_demo.js). Every number in the captions was read from live data at
-recording time. The captions carry the whole story, so it works without sound. To add a voiceover, read
-the narration below over it: each block matches one scene, at a relaxed pace.
+The demo (1 min 52 s, in 16:9 and 9:16) is one continuous camera move over a capture of the live dashboard,
+taken on 3 December 2026. It is built in code in [`demo-film/`](demo-film/): `capture.js` screenshots the
+running dashboard and records where each panel sits and the live numbers, `demo.html` draws the film, and
+`score.py` synthesises its lo-fi score. Every number in the captions is read from that capture. The captions
+carry the whole story, so it works without sound. For a voiceover, read the narration below at a relaxed pace.
 
-| Time | On screen | Narration |
-|---|---|---|
-| 0:00 | Title card | "This is ATOMIQ, built for the CoinGecko and Superteam Long Tail hackathon, Trading and Financial Markets track." |
-| 0:07 | "One tokenized stock trades in many small Solana pools…" | "A tokenized stock like NVDAx trades in many small Solana pools at once, and their prices drift apart. The question is whether a gap is real, and whether it would survive execution. ATOMIQ answers that before any money moves." |
-| 0:17 | Dashboard overview | "This is the live dashboard, on real mainnet data. Nothing is mocked, and nothing is signed or sent." |
-| 0:26 | Universe table | "CoinGecko builds the universe: tokenized stocks from its xStocks and pre-IPO categories, plus FX stablecoins and alts. For each token, CoinGecko's on-chain API lists every pool." |
-| 0:36 | Universe, scrolled | "Each pool is then priced live from Solana: Raydium, Orca, Meteora and others, read straight from chain. Venues with a diamond are priced from Jupiter quotes pinned to that pool. Swaps per hour come from CoinGecko." |
-| 0:47 | Token flags | "Every token is checked on-chain for risk flags: transfer fees, transfer hooks, permanent delegates, and xStocks' share multipliers." |
-| 0:55 | Pipeline funnel | "The spread engine compares every pair of pools in USDC, after pool fees, transfer fees and depth. The funnel shows how many routes it checked, and how close the best one came." |
-| 1:05 | Live spread radar | "Since this run started, no route has beaten the bar. These pools are priced within their fees of each other, and saying so honestly is the point." |
-| 1:14 | Jupiter verification | "A signal is only a candidate. Jupiter re-quotes it at real sizes, and so far none has survived." |
-| 1:23 | Jupiter verification | "Each rejection fixed a real pricing bug: one-sided Meteora bins, and a one percent transfer fee that turned ANTHRP's apparent 180 basis point edge into a 2 percent loss. Both costs are now read from chain." |
-| 1:34 | Atomic simulations | "Survivors become one atomic transaction: a Kamino flash loan, two swaps, the repay, and a Jito tip." |
-| 1:41 | Terminal: the simulate output | "Here it is, simulated on mainnet. The round trip came back a few cents short…" |
-| 1:50 | Terminal: REVERTED, insufficient funds | "…so the flash-loan repay failed, and the whole transaction reverted. A losing trade costs nothing but the attempt." |
-| 2:00 | Cross-issuer gap | "As a bonus, ATOMIQ tracks the same stock from two issuers, xStocks against Ondo, per share, after each token's on-chain multiplier, and flags a premium only when both measures agree." |
-| 2:14 | Closing card | "ATOMIQ is open source and runs with no API keys. Price data by CoinGecko, on-chain data from GeckoTerminal." |
+| Time | On screen | Caption | Narration |
+|---|---|---|---|
+| 0:00 | A point of gold light becomes the atom, then the wordmark | ATOMIQ, running live on Solana mainnet. | "This is ATOMIQ, a long-tail arbitrage scanner for Solana." |
+| 0:09 | The atom folds into its nucleus and the dashboard grows out of it | | |
+| 0:12 | Headline numbers | Every number here is live Solana mainnet data. | "This is the live dashboard. Nothing is mocked." |
+| 0:21 | Universe table | CoinGecko builds the universe automatically. | "CoinGecko's API finds the tokens, tokenized stocks and FX stablecoins, and every pool each one trades in." |
+| 0:31 | Venue chips, ◆ highlighted | Every pool is priced live, straight from the chain. | "Each pool is priced from Solana itself. Venues with a diamond are priced from Jupiter quotes pinned to that pool." |
+| 0:40 | Token flags | Each token is checked on-chain for hidden costs. | "Transfer fees, hooks, delegates and share multipliers are read from the token itself." |
+| 0:49 | Pipeline funnel | Every pair of pools is compared after all costs. | "The spread engine compares every pair of pools after every cost. Right now, no route beats the bar: these pools are priced within their fees." |
+| 0:57 | Per-token radar | The best route for every token, with every cost shown. | "Each token's best route is shown with its gap, its costs and its net." |
+| 1:04 | Jupiter verification | Signals are re-quoted by Jupiter at real size. | "A signal is only a candidate until Jupiter re-quotes it at real size. Each rejection so far fixed a real pricing bug." |
+| 1:13 | Atomic simulations | Survivors become one atomic flash-loan transaction. | "Survivors become one transaction: a Kamino flash loan, two swaps, the repay and a Jito tip." |
+| 1:19 | Terminal card with the real simulate output | It came back $0.027 short, so the whole thing reverted. | "Simulated on mainnet, this one came back three cents short, so everything reverted. A losing trade costs nothing." |
+| 1:28 | Cross-issuer table | The same stock from two issuers, compared per share. | "ATOMIQ also compares the same stock from two issuers, per share." |
+| 1:37 | The page folds back into the atom | Every gap is checked before a cent moves. | "Every gap is checked before a cent moves." |
+| 1:45 | End card | | |
+
+End card: *Long-tail atomic arbitrage on Solana* · API keys optional: judges can run it in one command · Live
+trading switched off for now: every trade is tested before it's sent · Data: CoinGecko API & GeckoTerminal ·
+github.com/Midas3007/ATOMIQ.
 
 ## Uploading
 
-1. Upload `atomiq-demo.mp4` to YouTube and set visibility to **Unlisted** (anyone with the link can view).
-   Loom or X also work.
+1. Upload `atomiq-demo-16x9.mp4` to YouTube with visibility set to **Unlisted** (anyone with the link can view
+   it). The 9:16 cut is for X, Shorts or Reels.
 2. Paste the link into `docs/SUBMISSION.md` and into the submission form.
 
-## Re-recording
+## Re-rendering
 
-With `longtail watch` running, follow the usage notes at the top of `demo/record_demo.js`, then convert:
+With `longtail watch` running and warmed up (about 3 minutes):
 
 ```bash
-ffmpeg -i docs/demo/video/*.webm -c:v libx264 -crf 18 -pix_fmt yuv420p -movflags +faststart atomiq-demo.mp4
+node docs/demo-film/capture.js docs/demo-film/capture sim_output.txt
+python3 docs/demo-film/score.py demo-score.wav
+PAGE=docs/demo-film/demo.html node docs/film/render.js wide demo-wide.mp4
+docs/film/finish.sh demo-score.wav atomiq-demo-16x9.mp4 demo-wide.mp4
 ```
+
+`sim_output.txt` is the saved output of `longtail simulate <USDG mint> --size 100 --symbol USDG`. Repeat with `tall` for the 9:16 cut.
+The older captioned screen recording is still in [`demo/record_demo.js`](demo/record_demo.js).

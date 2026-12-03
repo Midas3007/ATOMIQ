@@ -1,0 +1,26 @@
+{
+ "when": "2026-12-03T23:33:59.966751620Z",
+ "tokens": 43,
+ "stocks": 31,
+ "pools": 168,
+ "live": 168,
+ "quoted": 11,
+ "evaluations": 106,
+ "route_checks": 3367,
+ "above": 0,
+ "verified": 31,
+ "profitable": 0,
+ "xi": {
+  "sym": "MCDx",
+  "twin": "MCDon",
+  "live": 62,
+  "cg": 67
+ },
+ "sim": {
+  "ix": 8,
+  "bytes": 898,
+  "cu": 130907,
+  "profit": -0.0266,
+  "text": "Kamino USDC reserve: 27018400 USDC available, flash fee 0.100 bps\nsimulation  100 USDC -> 2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH -> USDC\n  wallet     BGEwJDzDktAsFHo2h2bBEXKUyfQGUV8eN87EceqPkmEy  (impersonated funded account, sigVerify off)\n  routes     [Manifest] | [Manifest]\n  tx         8 instructions, 898 bytes (fits), CU used Some(130907)\n  quoted     profit $-0.0266 (Kamino fee $0.0010, tip 10000 lamports)\n  RESULT     REVERTED: {\"InstructionError\":[6,{\"Custom\":1}]}\n    | Program TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA invoke [2]\n    | Program log: Error: insufficient funds\n    | Program TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA consumed 192 of 1269285 compute units\n    | Program TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA failed: custom program error: 0x1\n    | Program KLend2g3cP87fffoy8q1mQqGKjrxjC8boSyAYavgmjD consumed 20782 of 1289875 compute units\n    | Program KLend2g3cP87fffoy8q1mQqGKjrxjC8boSyAYavgmjD failed: custom program error: 0x1"
+ }
+}

@@ -1,0 +1,346 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>ATOMIQ product demo</title>
+<style>html, body { margin: 0; background: #000; } canvas { display: block; } img { display: none; }</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<img id="dash" src="capture/dashboard.png">
+<script src="capture/data.js"></script>
+<script>
+// ATOMIQ product demo. One deterministic draw(t) over a capture of the live dashboard
+// (capture.js: screenshot + panel positions + live numbers). ?aspect=wide|tall.
+
+const Q = new URLSearchParams(location.search);
+const TALL = Q.get('aspect') === 'tall';
+const W = TALL ? 1080 : 1920, H = TALL ? 1920 : 1080;
+const DUR = 112;
+const cv = document.getElementById('c'); cv.width = W; cv.height = H;
+const ctx = cv.getContext('2d');
+const IMG = document.getElementById('dash');
+const B = window.BOXES, FX = window.FACTS;
+const PW = B.page.w, PH = B.page.h;
+
+const C = { bg: '#060a14', gold: '#D4AF37', gold2: '#F3D77A', text: '#F4F4F0', grey: '#8C8C88', red: '#ff7a7a' };
+const F = { disp: '"Inter Display", Inter, sans-serif', ui: 'Inter, sans-serif', mono: '"JetBrains Mono", monospace' };
+const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+const lerp = (a, b, u) => a + (b - a) * u;
+const ss = (x) => { x = clamp(x); return x * x * x * (x * (x * 6 - 15) + 10); };
+const seg = (t, a, b) => ss((t - a) / (b - a));
+const back = (x, k = 1.2) => { x = clamp(x); const c3 = k + 1; return 1 + c3 * Math.pow(x - 1, 3) + k * Math.pow(x - 1, 2); };
+function rng(seed) { return () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let r = Math.imul(seed ^ seed >>> 15, 1 | seed); r = r + Math.imul(r ^ r >>> 7, 61 | r) ^ r; return ((r ^ r >>> 14) >>> 0) / 4294967296; }; }
+const TAU = Math.PI * 2;
+const box = (x, y, w, h) => ({ x, y, w, h });                     // centre-based
+const fromRect = (r, pad = 0) => box(r.x + r.w / 2, r.y + r.h / 2, r.w + pad * 2, r.h + pad * 2);
+const DATE = new Date(FX.when).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
+
+// ---------- camera ----------
+const REG = TALL ? { x: 540, y: 760, w: 900, h: 1240 } : { x: 960, y: 420, w: 1800, h: 720 };
+function fit(b, pad = 1) {
+  const z = Math.min(REG.w / (b.w * pad), REG.h / (b.h * pad));
+  return { x: b.x - (REG.x - W / 2) / z, y: b.y - (REG.y - H / 2) / z, z };
+}
+let cam = { x: 0, y: 0, z: 1 };
+const world = () => ctx.setTransform(cam.z, 0, 0, cam.z, W / 2 - cam.x * cam.z, H / 2 - cam.y * cam.z);
+const screen = () => ctx.setTransform(1, 0, 0, 1, 0, 0);
+const px = (n) => n / cam.z;
+
+// ---------- story ----------
+const A = { x: PW / 2, y: 300 };                                    // where the atom opens the dashboard
+const E = { x: PW / 2, y: PH / 2 };                                 // where everything folds back
+const AR = 70;                                                      // atom radius (world px)
+const CARD = TALL ? { x: 812, y: 1112, w: 660, h: 440 } : { x: 160, y: 1102, w: 1280, h: 336 };
+const k = (b) => b;
+const BEATS = [
+  // [t0, t1, wide box, tall box, highlight rect, label, head, sub]
+  [12, 21, box(800, 232, 1400, 430), box(474, 150, 720, 290), B.kpis,
+    'LIVE DASHBOARD', 'Every number here is live Solana mainnet data.', 'prices from CoinGecko and straight from the chain · nothing mocked'],
+  [21, 31, fromRect(B.tokens, 10), box(474, B.tokens.y + B.tokens.h / 2, 720, 580), B.tokens,
+    'DISCOVERY · COINGECKO API', 'CoinGecko builds the universe automatically.', `${FX.tokens} tokens · ${FX.stocks} tokenized stocks · ${FX.pools} pools, from its categories and on-chain API`],
+  [31, 40.5, box(B.diamond.x + 60, B.diamond.y + 70, 620, 250), box(B.diamond.x + 100, B.diamond.y + 110, 420, 470), B.diamond,
+    'LIVE PRICES · SOLANA', 'Every pool is priced live, straight from the chain.', `${FX.live} of ${FX.pools} pools live · ◆ priced from Jupiter quotes pinned to the pool · swaps per hour from CoinGecko`],
+  [40.5, 49, box(B.flagged.x + 150, B.flagged.y + 50, 660, 270), box(B.flagged.x + 150, B.flagged.y + 90, 420, 470), B.flagged,
+    'RISK FLAGS', 'Each token is checked on-chain for hidden costs.', 'transfer fees · transfer hooks · permanent delegates · share multipliers'],
+  [49, 57.5, fromRect(B.funnel, 12), box(470, B.funnel.y + B.funnel.h / 2, 700, 260), B.funnel,
+    'THE SPREAD ENGINE', 'Every pair of pools is compared after all costs.',
+    FX.above === 0 ? `${FX.route_checks.toLocaleString('en-US')} route checks this run · none beat the bar: prices sit within their fees` : `${FX.route_checks.toLocaleString('en-US')} route checks this run · ${FX.above} beat the bar`],
+  [57.5, 64, fromRect(B.opps, 12), box(470, B.opps.y + B.opps.h / 2, 700, 580), B.oppRow,
+    'PER TOKEN', 'The best route for every token, with every cost shown.', 'buy venue → sell venue · gross gap · costs · net'],
+  [64, 73, fromRect(B.verifs, 14), fromRect(B.verifs, 14), B.verifs,
+    'PROOF · JUPITER', 'Signals are re-quoted by Jupiter at real size.', `${FX.verified} checked · ${FX.profitable} survived · each rejection fixed a pricing bug`],
+  [73, 79, fromRect(B.sims, 14), box(B.sims.x + B.sims.w / 2, B.sims.y + 190, 700, 400), B.simRow,
+    'ALL OR NOTHING', 'Survivors become one atomic flash-loan transaction.', 'Kamino flash loan → Jupiter swap → swap → repay → Jito tip'],
+  [79, 88, fromRect(CARD, 30), fromRect(CARD, 24), null,
+    `SIMULATED ON MAINNET · ${DATE.toUpperCase()}`, `It came back $${Math.abs(FX.sim.profit).toFixed(3)} short, so the whole thing reverted.`,
+    `${FX.sim.ix} instructions · ${FX.sim.bytes} bytes · a losing trade costs nothing`],
+  [88, 97, fromRect(B.xiss, 12), box(474, B.xiss.y + B.xiss.h / 2, 720, 590), B.xiRow,
+    'CROSS-ISSUER', 'The same stock from two issuers, compared per share.',
+    FX.xi ? `biggest premium on both measures now: ${FX.xi.sym} vs ${FX.xi.twin}, +${FX.xi.live} bps live, +${FX.xi.cg} bps on CoinGecko` : 'xStocks vs Ondo, after each token’s on-chain multiplier'],
+];
+const CAPS = [
+  [4.2, 8.6, `PRODUCT DEMO · ${DATE.toUpperCase()}`, 'ATOMIQ, running live on Solana mainnet.', 'the long-tail arbitrage scanner, on real data'],
+  ...BEATS.map(b => [b[0] + 0.6, b[1] - 0.1, b[5], b[6], b[7]]),
+  [100.6, 104.6, 'ATOMIQ', 'Every gap is checked before a cent moves.', ''],
+];
+
+// wordmark geometry (same proportions as the logo: font size = 2.05 x atom radius)
+let WORD = null;
+function measureWord(cx, cy) {
+  const fs = AR * 2.05;
+  ctx.save(); screen(); ctx.font = `600 ${fs}px ${F.disp}`; ctx.letterSpacing = `${fs * 0.04}px`;
+  const wAT = ctx.measureText('AT').width, wMIQ = ctx.measureText('MIQ').width; ctx.restore();
+  const gap = fs * 0.09, total = wAT + gap + 2 * AR + gap + wMIQ, left = cx - (wAT + gap + AR);
+  return { fs, cx, cy, left, right: cx + AR + gap, box: box(left + total / 2, cy, total, AR * 2.2) };
+}
+let WA, WE;
+function CAM() {
+  const K = [[0, fit(WA.box, 1.5)], [9.2, fit(WA.box, 1.5)], [12, fit(BEATS[0][TALL ? 3 : 2])]];
+  BEATS.forEach((b, i) => {
+    const bx = b[TALL ? 3 : 2];
+    if (i > 0) { K.push([b[0], K[K.length - 1][1]]); K.push([b[0] + 1.2, fit(bx)]); }
+    K.push([b[1] - 0.05, fit(bx, 1.03)]);
+  });
+  const all = box(PW / 2, PH / 2, PW, PH);
+  K.push([97, K[K.length - 1][1]], [99.4, fit(all, 1.02)], [100.8, fit(all, 1.02)], [103, fit(WE.box, TALL ? 1.1 : 1.35)], [DUR, fit(WE.box, TALL ? 1.15 : 1.42)]);
+  return K;
+}
+let KEYS = null;
+function camera(t) {
+  let i = 0; while (i < KEYS.length - 2 && t > KEYS[i + 1][0]) i++;
+  const [t0, a] = KEYS[i], [t1, b] = KEYS[i + 1];
+  const e = seg(t, t0, t1);
+  const z = Math.exp(lerp(Math.log(a.z), Math.log(b.z), e));
+  const w = Math.abs(a.z - b.z) < 1e-6 ? e : (1 / z - 1 / a.z) / (1 / b.z - 1 / a.z);
+  return { x: lerp(a.x, b.x, w), y: lerp(a.y, b.y, w), z };
+}
+
+// ---------- pieces ----------
+function glowDot(x, y, r, color, a = 1, halo = 6) {
+  if (a <= 0.003) return;
+  ctx.save(); ctx.globalAlpha = a;
+  const g = ctx.createRadialGradient(x, y, 0, x, y, r * halo);
+  g.addColorStop(0, color); g.addColorStop(0.18, color + 'aa'); g.addColorStop(1, color + '00');
+  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, r * halo, 0, TAU); ctx.fill();
+  ctx.fillStyle = '#fffbe8'; ctx.beginPath(); ctx.arc(x, y, r * 0.55, 0, TAU); ctx.fill(); ctx.restore();
+}
+function nucleus(cx, cy, r, a = 1) {
+  if (a <= 0.003 || r <= 0.01) return;
+  ctx.save(); ctx.globalAlpha = a;
+  const halo = ctx.createRadialGradient(cx, cy, 0, cx, cy, r * 3.2);
+  halo.addColorStop(0, 'rgba(243,215,122,0.35)'); halo.addColorStop(1, 'rgba(243,215,122,0)');
+  ctx.fillStyle = halo; ctx.beginPath(); ctx.arc(cx, cy, r * 3.2, 0, TAU); ctx.fill();
+  const g = ctx.createRadialGradient(cx - r * 0.35, cy - r * 0.4, r * 0.1, cx, cy, r);
+  g.addColorStop(0, '#fff6cf'); g.addColorStop(0.35, C.gold2); g.addColorStop(0.8, C.gold); g.addColorStop(1, '#8a6d1c');
+  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(cx, cy, r, 0, TAU); ctx.fill(); ctx.restore();
+}
+// atom whose orbits draw themselves one by one (d0..d2 in 0..1); s scales the whole atom (fold away)
+function atom(cx, cy, R, o) {
+  const rots = [0, Math.PI / 3, 2 * Math.PI / 3], sy = 0.36;
+  ctx.save(); ctx.strokeStyle = C.gold; ctx.lineWidth = px(2.2); ctx.shadowColor = 'rgba(212,175,55,0.5)'; ctx.shadowBlur = 10;
+  rots.forEach((rot, i) => {
+    const d = o.d[i]; if (d <= 0) return;
+    ctx.globalAlpha = o.a;
+    ctx.beginPath(); ctx.ellipse(cx, cy, R, R * sy, rot, -Math.PI / 2, -Math.PI / 2 + TAU * d); ctx.stroke();
+  });
+  ctx.restore();
+  nucleus(cx, cy, R * 0.15 * o.n + (o.core || 0), o.a);
+  rots.forEach((rot, i) => {
+    if (o.d[i] < 1) return;
+    const ang = o.spin + i * TAU / 3 + 0.6, ex = R * Math.cos(ang), ey = R * sy * Math.sin(ang);
+    glowDot(cx + ex * Math.cos(rot) - ey * Math.sin(rot), cy + ex * Math.sin(rot) + ey * Math.cos(rot), R * 0.055, C.gold2, o.a, 4);
+  });
+}
+function letters(Wd, t0, t, a) {
+  const dr = seg(t, t0, t0 + 2.0), fi = seg(t, t0 + 1.0, t0 + 2.4);
+  if (a <= 0 || dr <= 0) return;
+  ctx.save(); ctx.font = `600 ${Wd.fs}px ${F.disp}`; ctx.letterSpacing = `${Wd.fs * 0.04}px`; ctx.textAlign = 'left';
+  const base = Wd.cy + Wd.fs * 0.36;
+  ctx.globalAlpha = a; ctx.strokeStyle = C.text; ctx.lineWidth = px(1.4); ctx.setLineDash([Wd.fs * 6 * dr, Wd.fs * 6]);
+  ctx.strokeText('AT', Wd.left, base); ctx.strokeText('MIQ', Wd.right, base);
+  if (fi > 0) { ctx.setLineDash([]); ctx.globalAlpha = a * fi; ctx.fillStyle = C.text; ctx.fillText('AT', Wd.left, base); ctx.fillText('MIQ', Wd.right, base); }
+  ctx.restore();
+}
+function roundRect(r, rad) { ctx.beginPath(); ctx.roundRect(r.x, r.y, r.w, r.h, rad); }
+function highlight(r, t0, t1, t) {
+  if (!r) return;
+  const d = seg(t, t0, t0 + 0.9), a = 1 - seg(t, t1 - 0.5, t1);
+  if (d <= 0 || a <= 0) return;
+  const p = px(7), rr = { x: r.x - p, y: r.y - p, w: r.w + 2 * p, h: r.h + 2 * p };
+  ctx.save(); ctx.globalAlpha = a; ctx.strokeStyle = C.gold2; ctx.lineWidth = px(2.2);
+  ctx.shadowColor = 'rgba(243,215,122,0.7)'; ctx.shadowBlur = 14;
+  const L = 2 * (rr.w + rr.h); ctx.setLineDash([L * d, L]);
+  roundRect(rr, px(10)); ctx.stroke(); ctx.restore();
+}
+function spotlight(r, a) {                                          // dim everything except the feature
+  if (!r || a <= 0) return;
+  const p = px(7);
+  ctx.save(); ctx.fillStyle = `rgba(6,10,20,${0.5 * a})`;
+  ctx.beginPath(); ctx.rect(-PW, -PH, PW * 3, PH * 3);
+  ctx.roundRect(r.x - p, r.y - p, r.w + 2 * p, r.h + 2 * p, px(10));
+  ctx.fill('evenodd'); ctx.restore();
+}
+function terminal(t) {
+  const open = back(clamp((t - 79.2) / 1.1), 0.6) * (1 - seg(t, 87.4, 88.4));
+  if (open <= 0.001) return;
+  const r = CARD, h = r.h * open;
+  ctx.save();
+  ctx.shadowColor = 'rgba(0,0,0,0.6)'; ctx.shadowBlur = 40;
+  ctx.fillStyle = '#04060a'; roundRect({ x: r.x, y: r.y + (r.h - h) / 2, w: r.w, h }, 14); ctx.fill();
+  ctx.shadowBlur = 0; ctx.strokeStyle = 'rgba(212,175,55,0.55)'; ctx.lineWidth = px(1.5); ctx.stroke();
+  ctx.clip();
+  const fs = TALL ? 13.5 : 14.5, lh = fs * 1.5, maxC = TALL ? 70 : 132;
+  ctx.font = `400 ${fs}px ${F.mono}`; ctx.textBaseline = 'top';
+  const lines = ['$ longtail simulate 2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH --size 100 --symbol USDG', ...FX.sim.text.split('\n')]
+    .map(l => l.replace(/\s+\(impersonated.*\)/, '  (stand-in funded account)'))
+    .map(l => l.length > maxC ? l.slice(0, maxC - 1) + '…' : l);
+  const shown = Math.floor(clamp((t - 80.0) / 2.2) * lines.length + 0.0001);
+  lines.slice(0, Math.max(1, shown)).forEach((l, i) => {
+    const bad = /RESULT|insufficient/.test(l), key = /^\s*(tx|quoted)/.test(l);
+    const pulse = bad ? 0.75 + 0.25 * Math.sin((t - 82) * 3) : 1;
+    ctx.globalAlpha = (bad ? pulse : 1) * clamp((t - 80.0 - i * 2.2 / lines.length) * 4);
+    ctx.fillStyle = i === 0 ? C.gold2 : bad ? C.red : key ? C.text : '#9fb0a2';
+    ctx.fillText(l, r.x + 22, r.y + 18 + i * lh);
+  });
+  ctx.restore();
+}
+
+// ---------- captions ----------
+function wrap(text, font, maxW) {
+  ctx.font = font; const out = []; let cur = '';
+  for (const w of text.split(' ')) { const s = cur ? cur + ' ' + w : w; if (ctx.measureText(s).width > maxW && cur) { out.push(cur); cur = w; } else cur = s; }
+  if (cur) out.push(cur); return out;
+}
+function captions(t) {
+  screen();
+  // a dark band below the picture, so captions never sit on the dashboard
+  const top = REG.y + REG.h / 2 - 30;
+  const g = ctx.createLinearGradient(0, top - 60, 0, top + 40);
+  g.addColorStop(0, 'rgba(6,10,20,0)'); g.addColorStop(1, 'rgba(6,10,20,1)');
+  ctx.fillStyle = g; ctx.fillRect(0, top - 60, W, 100); ctx.fillStyle = C.bg; ctx.fillRect(0, top + 40, W, H);
+  const maxW = TALL ? 864 : 1560;
+  for (const [t0, t1, label, head, sub] of CAPS) {
+    const a = Math.min(seg(t, t0, t0 + 0.5), 1 - seg(t, t1 - 0.5, t1));
+    if (a <= 0) continue;
+    const hs = TALL ? 50 : 48, ls = TALL ? 21 : 19, bs = TALL ? 26 : 24;
+    const hF = `500 ${hs}px ${F.disp}`, bF = `400 ${bs}px ${F.ui}`;
+    const hl = wrap(head, hF, maxW), bl = sub ? wrap(sub, bF, maxW) : [];
+    let y = TALL ? 1490 : 868;
+    ctx.save(); ctx.globalAlpha = a; ctx.textAlign = 'center';
+    ctx.translate(0, (1 - ss(clamp((t - t0) / 0.6))) * 8);
+    ctx.font = `500 ${ls}px ${F.mono}`; ctx.letterSpacing = `${ls * 0.3}px`; ctx.fillStyle = C.gold; ctx.fillText(label, W / 2, y); y += hs * 1.35;
+    ctx.letterSpacing = '0px'; ctx.font = hF; ctx.fillStyle = C.text; hl.forEach(l => { ctx.fillText(l, W / 2, y); y += hs * 1.18; });
+    y += bs * 0.35; ctx.font = bF; ctx.fillStyle = C.grey; bl.forEach(l => { ctx.fillText(l, W / 2, y); y += bs * 1.35; });
+    ctx.restore();
+  }
+}
+
+// ---------- background and finish ----------
+let GRAIN;
+function makeGrain() {
+  const g = document.createElement('canvas'); g.width = g.height = 512;
+  const gc = g.getContext('2d'), im = gc.createImageData(512, 512), r = rng(42);
+  for (let i = 0; i < im.data.length; i += 4) { const v = r() * 255; im.data[i] = im.data[i + 1] = im.data[i + 2] = v; im.data[i + 3] = 255; }
+  gc.putImageData(im, 0, 0); GRAIN = g;
+}
+function background(t) {
+  screen(); ctx.fillStyle = C.bg; ctx.fillRect(0, 0, W, H);
+  const s = 0.03 + 0.08 * ss(t / DUR);
+  const g = ctx.createRadialGradient(W / 2, H * 1.25, 0, W / 2, H * 1.25, H * 1.15);
+  g.addColorStop(0, `rgba(212,175,55,${s})`); g.addColorStop(0.5, `rgba(120,80,40,${s * 0.35})`); g.addColorStop(1, 'rgba(6,10,20,0)');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+}
+function finish(t, frame) {
+  screen();
+  const v = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.35, W / 2, H / 2, Math.hypot(W, H) * 0.62);
+  v.addColorStop(0, 'rgba(0,0,0,0)'); v.addColorStop(1, 'rgba(0,0,0,0.5)'); ctx.fillStyle = v; ctx.fillRect(0, 0, W, H);
+  const r = rng(frame + 1); ctx.save(); ctx.globalAlpha = 0.045; ctx.globalCompositeOperation = 'overlay';
+  const ox = -Math.floor(r() * 512), oy = -Math.floor(r() * 512);
+  for (let x = ox; x < W; x += 512) for (let y = oy; y < H; y += 512) ctx.drawImage(GRAIN, x, y);
+  ctx.restore();
+  const fade = Math.max(1 - seg(t, 0, 1.2), seg(t, DUR - 1.6, DUR));
+  if (fade > 0) { ctx.fillStyle = `rgba(0,0,0,${fade})`; ctx.fillRect(0, 0, W, H); }
+}
+
+// ---------- the film ----------
+function draw(t, frame = Math.round(t * 30)) {
+  cam = camera(t);
+  background(t);
+  world();
+
+  // the dashboard: grows out of the nucleus, folds back into it at the end
+  const maxR = Math.hypot(PW, PH);
+  const open = seg(t, 9.4, 12.2), close = seg(t, 98.6, 100.8);
+  const at = close > 0 ? E : A;
+  const rad = close > 0 ? maxR * (1 - close) : maxR * open * open;
+  if (rad > 0.5) {
+    ctx.save(); ctx.beginPath(); ctx.arc(at.x, at.y, rad, 0, TAU); ctx.clip();
+    ctx.drawImage(IMG, 0, 0, PW, PH);
+    // spotlight on the current feature
+    for (const b of BEATS) {
+      const a = Math.min(seg(t, b[0] + 0.8, b[0] + 1.6), 1 - seg(t, b[1] - 0.6, b[1]));
+      if (a > 0) spotlight(b[4], a);
+    }
+    ctx.restore();
+    // the reveal edge: a ring of gold light
+    if ((open > 0 && open < 1) || (close > 0 && close < 1)) {
+      ctx.save(); ctx.globalAlpha = Math.sin(Math.PI * (close > 0 ? close : open)) * 0.9;
+      ctx.strokeStyle = C.gold2; ctx.lineWidth = px(2.4); ctx.shadowColor = C.gold2; ctx.shadowBlur = 18;
+      ctx.beginPath(); ctx.arc(at.x, at.y, rad, 0, TAU); ctx.stroke(); ctx.restore();
+    }
+    ctx.save(); ctx.globalAlpha = 0.35 * clamp(open * 2) * (1 - close); ctx.strokeStyle = C.gold; ctx.lineWidth = px(1);
+    roundRect({ x: 0, y: 0, w: PW, h: PH }, px(6)); ctx.stroke(); ctx.restore();
+  }
+  for (const b of BEATS) highlight(b[4], b[0] + 0.9, b[1], t);
+  terminal(t);
+
+  // opening: a point of light becomes the atom, the atom becomes the wordmark
+  if (t < 12.5) {
+    glowDot(A.x, A.y, px(4.2) * (1 + 0.2 * Math.sin(t * 2.2)), C.gold2, seg(t, 0.6, 1.8) * (1 - seg(t, 2.2, 2.8)), 9);
+    const fold = seg(t, 8.6, 9.8);
+    const d = [seg(t, 2.0, 3.0), seg(t, 2.5, 3.5), seg(t, 3.0, 4.0)];
+    atom(A.x, A.y, AR * (1 - fold), { d, n: seg(t, 1.8, 2.8), a: 1, spin: (t - 3) * TAU / 4, core: 0 });
+    nucleus(A.x, A.y, AR * 0.15 * fold * (1 - open), fold * (1 - seg(t, 10.4, 11.4)));
+    letters(WA, 3.6, t, 1 - seg(t, 8.2, 9.0));
+  }
+  // ending: the dashboard folds into a point, the atom re-forms, the wordmark returns
+  if (t > 100.2) {
+    const d = [seg(t, 100.6, 101.6), seg(t, 101.0, 102.0), seg(t, 101.4, 102.4)];
+    atom(E.x, E.y, AR, { d, n: seg(t, 100.2, 101.0), a: 1, spin: (t - 101) * TAU / 4 });
+    letters(WE, 101.8, t, 1);
+  }
+
+  captions(t);
+
+  // end card
+  screen();
+  const eA = seg(t, 104.8, 105.6) * (1 - seg(t, DUR - 1.6, DUR));
+  if (eA > 0) {
+    ctx.save(); ctx.globalAlpha = eA; ctx.textAlign = 'center';
+    let y = TALL ? 1500 : 860;
+    ctx.font = `500 ${TALL ? 40 : 36}px ${F.disp}`; ctx.fillStyle = C.gold2; ctx.fillText('Long-tail atomic arbitrage on Solana', W / 2, y);
+    y += TALL ? 72 : 56;
+    ctx.font = `400 ${TALL ? 19 : 20}px ${F.mono}`; ctx.fillStyle = C.grey; ctx.letterSpacing = '1px';
+    const fine = TALL
+      ? ['API keys optional: judges can run it in one command', 'Live trading switched off for now:', 'every trade is tested before it’s sent', `Data: CoinGecko API & GeckoTerminal · live, ${DATE}`, 'github.com/Midas3007/ATOMIQ']
+      : ['API keys optional: judges can run it in one command', 'Live trading switched off for now: every trade is tested before it\u2019s sent',
+         `Data: CoinGecko API & GeckoTerminal · live data, ${DATE}`, 'github.com/Midas3007/ATOMIQ'];
+    fine.forEach(l => { ctx.fillText(l, W / 2, y); y += TALL ? 32 : 31; });
+    ctx.restore();
+  }
+  finish(t, frame);
+}
+
+window.ready = (async () => {
+  await Promise.all([document.fonts.load(`600 100px ${F.disp}`), document.fonts.load(`500 100px ${F.disp}`),
+    document.fonts.load(`400 20px ${F.ui}`), document.fonts.load(`500 20px ${F.mono}`), document.fonts.load(`400 20px ${F.mono}`),
+    IMG.decode()]);
+  makeGrain();
+  WA = measureWord(A.x, A.y); WE = measureWord(E.x, E.y); KEYS = CAM();
+  return true;
+})();
+window.draw = draw; window.DUR = DUR;
+</script>
+</body>
+</html>

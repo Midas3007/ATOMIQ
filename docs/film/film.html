@@ -597,10 +597,10 @@ function draw(t, frame = Math.round(t * 30)) {
     ctx.font = `500 ${TALL ? 40 : 36}px ${F.disp}`; ctx.fillStyle = C.gold2;
     ctx.fillText('Long-tail atomic arbitrage on Solana', W / 2, y);
     y += TALL ? 76 : 64;
-    ctx.font = `400 ${TALL ? 19 : 17}px ${F.mono}`; ctx.fillStyle = C.grey; ctx.letterSpacing = '1px';
+    ctx.font = `400 ${TALL ? 19 : 19}px ${F.mono}`; ctx.fillStyle = C.grey; ctx.letterSpacing = '1px';
     const fine = TALL
-      ? ['Simulation only · no live trades', 'Figures from live runs, 3 Dec 2026', 'Data: CoinGecko API & GeckoTerminal', 'github.com/Midas3007/ATOMIQ']
-      : ['Simulation only · no live trades · figures from live runs, 3 Dec 2026', 'Data: CoinGecko API & GeckoTerminal · github.com/Midas3007/ATOMIQ'];
+      ? ['Live trading switched off for now:', 'every trade is tested before it\u2019s sent', 'Figures from live runs, 3 Dec 2026', 'Data: CoinGecko API & GeckoTerminal', 'github.com/Midas3007/ATOMIQ']
+      : ['Live trading switched off for now: every trade is tested before it\u2019s sent', 'Figures from live runs, 3 Dec 2026 · Data: CoinGecko API & GeckoTerminal', 'github.com/Midas3007/ATOMIQ'];
     fine.forEach(l => { ctx.fillText(l, W / 2, y); y += TALL ? 32 : 30; });
     ctx.restore();
   }

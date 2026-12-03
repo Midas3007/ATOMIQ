@@ -1,5 +1,5 @@
 // Renders film.html frame by frame (deterministic draw(t)) and pipes PNGs to ffmpeg.
-// node docs/film/render.js <wide|tall> <out.mp4> [fromFrame] [toFrame]
+// node docs/film/render.js <wide|tall> <out.mp4> [fromFrame] [toFrame]   (PAGE=other.html to render another page)
 const { chromium } = require('playwright');
 const { spawn } = require('child_process');
 const path = require('path');
@@ -10,7 +10,7 @@ const FPS = 30;
   const b = await chromium.launch();
   const p = await b.newPage({ viewport: { width: w, height: h } });
   p.on('pageerror', e => { console.error('page error:', e.message); process.exit(1); });
-  await p.goto('file://' + path.join(__dirname, 'film.html') + '?aspect=' + aspect);
+  await p.goto('file://' + (process.env.PAGE ? path.resolve(process.env.PAGE) : path.join(__dirname, 'film.html')) + '?aspect=' + aspect);
   await p.evaluate(() => window.ready);
   const dur = await p.evaluate(() => window.DUR);
   const f0 = Number(from), f1 = to ? Number(to) : Math.round(dur * FPS);
