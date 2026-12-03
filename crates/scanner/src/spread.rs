@@ -85,7 +85,11 @@ fn price_leg(snap: &Snapshot, p: &Pool, source: Source) -> Option<Quote> {
             if (Utc::now() - live.at).num_seconds() > MAX_STALENESS_SECS {
                 return None;
             }
-            (snap.live_price(p, token)?, snap.live_cost(p)?)
+            (
+                snap.live_price(p, token)?,
+                // every swap leg moves the token once, and a transfer fee is charged on it
+                snap.live_cost(p)? + snap.transfer_fee(token),
+            )
         }
         Source::CoinGecko => {
             // CoinGecko gives USD directly; express it "in quote" so the conversion below is uniform.
@@ -93,7 +97,7 @@ fn price_leg(snap: &Snapshot, p: &Pool, source: Source) -> Option<Quote> {
             let q_usd = p.info.price_usd_of(&quote_mint)?;
             (
                 usd / q_usd,
-                p.live.as_ref().map(|l| l.fee).unwrap_or(UNKNOWN_FEE),
+                p.live.as_ref().map(|l| l.fee).unwrap_or(UNKNOWN_FEE) + snap.transfer_fee(token),
             )
         }
     };

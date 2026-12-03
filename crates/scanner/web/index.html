@@ -211,13 +211,24 @@ function xiss(list) {
       <td class="r dim">${r.raw_gap_bps.toFixed(1)}</td><td class="r">${bps(r.per_share_gap_bps)}</td><td class="r">${r.cg_per_share_gap_bps == null ? "–" : bps(r.cg_per_share_gap_bps)}</td></tr>`).join("");
 }
 
+// Token-2022 properties read from the mint: costs the pools don't show, and powers the issuer keeps.
+function flags(t) {
+  const f = t.traits, out = [];
+  if (f && f.transfer_fee > 0) out.push(`<span class="badge b-sus" title="charged on every transfer, i.e. every swap leg">transfer fee ${(f.transfer_fee * 1e4).toFixed(0)} bps</span>`);
+  if (f && f.transfer_hook) out.push(`<span class="badge b-rev" title="transfers call an external program">hook</span>`);
+  if (f && f.permanent_delegate) out.push(`<span class="badge b-no" title="issuer can move or burn any balance (typical for regulated tokenized stocks)">delegate</span>`);
+  if (t.multiplier != null && Math.abs(t.multiplier - 1) > 1e-9) out.push(`<span class="badge b-no" title="Token-2022 scaled UI amount: wallet balance = raw × multiplier">×${t.multiplier.toFixed(4)}</span>`);
+  return out.join(" ") || '<span class="dim">–</span>';
+}
+
 function tokens(list) {
   if (!list.length) { $("tokens").innerHTML = `<tr><td class="empty">Discovering pools via CoinGecko…</td></tr>`; return; }
   $("tokens").innerHTML = `<tr><th>token</th><th>class</th><th class="r">pools</th><th class="r">live</th><th class="r">liquidity</th><th class="r">24h volume</th>
-    <th class="r">best net bps</th><th>venues (CG vs chain bps)</th></tr>` +
+    <th class="r">best net bps</th><th>token flags</th><th>venues (CG vs chain bps)</th></tr>` +
     list.map(t => `<tr><td><b>${esc(t.token)}</b> <span class="dim">${short(t.mint)}</span></td><td><span class="cls">${esc(t.class)}</span></td>
       <td class="r">${t.pools}</td><td class="r">${t.live_pools}</td><td class="r">${big(t.reserve_usd)}</td><td class="r">${big(t.volume_24h_usd)}</td>
       <td class="r">${t.best_net_bps == null ? '<span class="dim">–</span>' : bps(t.best_net_bps)}</td>
+      <td>${flags(t)}</td>
       <td>${t.venues.slice(0, 6).map(v => `<span class="chip ${v.live ? "live" : ""}" title="${esc(v.pool)}">${esc(v.dex)}/${esc(v.quote)}${v.cg_vs_live_bps == null ? "" : " " + (v.cg_vs_live_bps >= 0 ? "+" : "") + v.cg_vs_live_bps.toFixed(0)}</span>`).join("")}</td></tr>`).join("");
 }
 

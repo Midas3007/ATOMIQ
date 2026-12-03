@@ -154,15 +154,24 @@ pub fn decode(kind: PoolKind, d: &[u8]) -> Result<DecodedPool> {
             let bin_step = u16_at(d, 80);
             let active_id = i32_at(d, 76);
             let base_factor = u16_at(d, 8) as f64;
-            let power = d[38] as i32;
-            // Base fee only; the volatility-driven variable fee comes on top, so this is a lower bound.
+            // StaticParameters @8: base_factor u16 @8, filter u16, decay u16, reduction u16,
+            // variable_fee_control u32 @16, max_volatility_accumulator u32 @20, min/max bin
+            // i32 @24/@28, protocol_share u16 @32, base_fee_power_factor u8 @34.
+            // VariableParameters @40: volatility_accumulator u32 @40.
+            let power = d[34] as i32;
             let base_fee = base_factor * bin_step as f64 * 10.0 * 10f64.powi(power) / 1e9;
+            // Variable fee at the last swap's volatility: it only decays from there unless
+            // the price moves, so this is a mild over-estimate (the safe side).
+            let vfc = u32_at(d, 16) as f64;
+            let vol = (u32_at(d, 40).min(u32_at(d, 20))) as f64;
+            let variable_fee = ((vol * bin_step as f64).powi(2) * vfc / 1e11).ceil() / 1e9;
+            let total_fee = (base_fee + variable_fee).min(0.1);
             Ok(DecodedPool {
                 kind,
                 mint_a: pubkey_at(d, 88),
                 mint_b: pubkey_at(d, 120),
                 price_b_per_a_raw: (1.0 + bin_step as f64 / 10_000.0).powi(active_id),
-                fee_rate: Some(base_fee),
+                fee_rate: Some(total_fee),
                 fee_config: None,
                 liquidity: None,
                 sqrt_price_raw: None,
@@ -181,14 +190,9 @@ pub fn decode_clmm_fee(d: &[u8]) -> Result<f64> {
     Ok(u32_at(d, 47) as f64 / 1_000_000.0)
 }
 
-/// Token-2022 ScaledUiAmount multiplier (xStocks, Ondo Global Markets): wallets show
-/// raw × multiplier, which equals shares, so price per share = raw price / multiplier.
-/// Mint layout: base 82 bytes padded to 165, account type at 165, then TLV extensions
-/// `[type u16][len u16][data]`. ScaledUiAmountConfig (type 25): authority(32),
-/// multiplier f64, new_multiplier_effective_timestamp i64, new_multiplier f64.
-/// Returns None for mints without the extension (plain SPL tokens).
-pub fn decode_scaled_ui_multiplier(d: &[u8], now_unix: i64) -> Option<f64> {
-    const SCALED_UI_AMOUNT: u16 = 25;
+/// Token-2022 mint extensions: base mint padded to 165 bytes, account type (1 = mint) at
+/// 165, then TLV entries `[type u16][len u16][data]`. Returns the data of extension `ty`.
+fn token2022_extension(d: &[u8], ty: u16) -> Option<&[u8]> {
     if d.len() <= 166 || d[165] != 1 {
         return None;
     }
@@ -199,17 +203,68 @@ pub fn decode_scaled_ui_multiplier(d: &[u8], now_unix: i64) -> Option<f64> {
         if t == 0 || o + 4 + len > d.len() {
             return None;
         }
-        if t == SCALED_UI_AMOUNT && len >= 56 {
-            let b = o + 4 + 32;
-            let mult = f64::from_le_bytes(d[b..b + 8].try_into().ok()?);
-            let ts = i64::from_le_bytes(d[b + 8..b + 16].try_into().ok()?);
-            let new = f64::from_le_bytes(d[b + 16..b + 24].try_into().ok()?);
-            let m = if now_unix >= ts { new } else { mult };
-            return (m.is_finite() && m > 0.0).then_some(m);
+        if t == ty {
+            return Some(&d[o + 4..o + 4 + len]);
         }
         o += 4 + len;
     }
     None
+}
+
+/// Token-2022 ScaledUiAmount multiplier (xStocks, Ondo Global Markets): wallets show
+/// raw × multiplier, which equals shares, so price per share = raw price / multiplier.
+/// ScaledUiAmountConfig (type 25): authority(32), multiplier f64,
+/// new_multiplier_effective_timestamp i64, new_multiplier f64.
+/// Returns None for mints without the extension (plain SPL tokens).
+pub fn decode_scaled_ui_multiplier(d: &[u8], now_unix: i64) -> Option<f64> {
+    let e = token2022_extension(d, 25).filter(|e| e.len() >= 56)?;
+    let mult = f64::from_le_bytes(e[32..40].try_into().ok()?);
+    let ts = i64::from_le_bytes(e[40..48].try_into().ok()?);
+    let new = f64::from_le_bytes(e[48..56].try_into().ok()?);
+    let m = if now_unix >= ts { new } else { mult };
+    (m.is_finite() && m > 0.0).then_some(m)
+}
+
+/// Token-level properties that change what a trade really costs or risks.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize)]
+pub struct TokenTraits {
+    /// Token-2022 transfer fee as a fraction, charged on every transfer of the token
+    /// (each swap leg that moves it). Pool fees don't include it.
+    pub transfer_fee: f64,
+    /// An authority can move or burn any holder's tokens.
+    pub permanent_delegate: bool,
+    /// Transfers call an external program (can block or tax transfers).
+    pub transfer_hook: bool,
+}
+
+/// TransferFeeConfig (type 1): config authority(32), withdraw authority(32), withheld u64,
+/// older TransferFee {epoch u64, maximum_fee u64, basis_points u16} @72, newer @90.
+/// The newer fee applies from its epoch on. PermanentDelegate is type 12; TransferHook is
+/// type 14 (authority(32), program_id(32); an all-zero program id means no hook).
+pub fn decode_token_traits(d: &[u8], epoch: u64) -> TokenTraits {
+    let transfer_fee = token2022_extension(d, 1)
+        .filter(|e| e.len() >= 108)
+        .map(|e| {
+            let fee_at = |o: usize| {
+                let ep = u64::from_le_bytes(e[o..o + 8].try_into().unwrap());
+                let bps = u16::from_le_bytes(e[o + 16..o + 18].try_into().unwrap());
+                (ep, bps as f64 / 10_000.0)
+            };
+            let (_, older) = fee_at(72);
+            let (newer_epoch, newer) = fee_at(90);
+            if epoch >= newer_epoch {
+                newer
+            } else {
+                older
+            }
+        })
+        .unwrap_or(0.0);
+    TokenTraits {
+        transfer_fee,
+        permanent_delegate: token2022_extension(d, 12).is_some(),
+        transfer_hook: token2022_extension(d, 14)
+            .is_some_and(|e| e.len() >= 64 && e[32..64].iter().any(|b| *b != 0)),
+    }
 }
 
 /// SPL Token / Token-2022 mint: decimals live at byte 44 in both programs.
@@ -373,7 +428,12 @@ mod tests {
 
     #[test]
     fn decodes_meteora_dlmm() {
-        assert_nvdax_usdc("meteora_dlmm_nvdax_usdc", PoolKind::MeteoraDlmm, Some(2.0));
+        // 2.0 bps base + 0.05646 bps variable (volatility accumulator 11880 at bin step 10)
+        assert_nvdax_usdc(
+            "meteora_dlmm_nvdax_usdc",
+            PoolKind::MeteoraDlmm,
+            Some(2.05646),
+        );
     }
 
     #[test]
@@ -490,5 +550,25 @@ mod tests {
         let px = d.price_b_per_a(8, 6); // NVDAx 8 decimals, USDC 6
         assert!((140.0..160.0).contains(&px), "{px}");
         assert!(d.liquidity.unwrap() > 0 && d.fee_config.is_some());
+    }
+
+    #[test]
+    fn transfer_fee_and_flags_from_token2022_mint() {
+        // Anthropic PreStocks: 500 bps until epoch 1050, 100 bps after; permanent delegate;
+        // transfer-hook extension present but with no program set
+        let (_, m) = fixture("mint_anthrp_prestocks");
+        let before = decode_token_traits(&m, 1049);
+        let after = decode_token_traits(&m, 1050);
+        assert!((before.transfer_fee - 0.05).abs() < 1e-12, "{before:?}");
+        assert!((after.transfer_fee - 0.01).abs() < 1e-12, "{after:?}");
+        assert!(after.permanent_delegate && !after.transfer_hook);
+        // xStocks: no transfer fee, permanent delegate
+        let (_, nvdax) = fixture("mint_nvdax");
+        let t = decode_token_traits(&nvdax, 1050);
+        assert_eq!(t.transfer_fee, 0.0);
+        assert!(t.permanent_delegate);
+        // plain SPL token: nothing
+        let (_, usdc) = fixture("mint_usdc");
+        assert_eq!(decode_token_traits(&usdc, 1050), TokenTraits::default());
     }
 }

@@ -176,6 +176,11 @@ real size. Stablecoin round trips cost about 0.5 bps, so the flash-loan fee and 
   like about 50 bps while the live on-chain spread was about 4 bps. That gap is why the live decoders exist.
 * Pools on unsupported programs (Raydium CPMM/AMM v4, Meteora DAMM, Jupiter Lend AMM) are
   discovered and shown with CoinGecko prices only; the live engine skips them.
+* **Token-2022 transfer fees are read from each mint and charged on every leg.** Pool fees don't include
+  them, and Jupiter quotes do. Pre-IPO tokens carry them: PreStocks' ANTHRP, OPENAI and NEURALINK charge 1% per
+  transfer (ANTHRP was 5% two epochs earlier), and tKalshi and tOpenAI charge 0.2%. Before this, ANTHRP showed a +180 bps
+  "edge" that Jupiter priced at −2.1%, almost exactly two 1% transfers. The universe table flags transfer
+  fees, transfer hooks, permanent delegates and scaled-UI multipliers for every token.
 * xStocks are Token-2022 tokens. Pool-vs-pool comparisons in raw units are unaffected by the
   scaled-UI-amount multiplier. Any USD-reference check must apply it.
 * xStocks are not available to US persons. Check eligibility before trading live.

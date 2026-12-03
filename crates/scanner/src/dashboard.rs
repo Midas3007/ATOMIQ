@@ -119,6 +119,8 @@ pub fn build_state(reg: &Registry, cfg: &Config, feed: &SharedFeed) -> Value {
         let e = tokens.entry(p.token_mint.clone()).or_insert_with(|| {
             json!({"token": p.token_symbol(), "mint": p.token_mint, "class": p.class.as_str(),
                    "pools": 0, "live_pools": 0, "reserve_usd": 0.0, "volume_24h_usd": 0.0,
+                   "traits": snap.token_traits.get(&p.token_mint),
+                   "multiplier": reg.ui_multipliers.get(&p.token_mint).map(|m| *m),
                    "venues": []})
         });
         e["pools"] = json!(e["pools"].as_u64().unwrap_or(0) + 1);

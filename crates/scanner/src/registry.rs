@@ -3,7 +3,7 @@
 
 use crate::coingecko::{CategoryCoin, PoolInfo};
 use crate::config::AssetClass;
-use crate::dex::{self, DecodedPool, DlmmBook, PoolKind, USDC};
+use crate::dex::{self, DecodedPool, DlmmBook, PoolKind, TokenTraits, USDC};
 use crate::rpc::Rpc;
 use anyhow::Result;
 use chrono::{DateTime, Utc};
@@ -64,6 +64,8 @@ pub struct Registry {
     pub dlmm_books: DashMap<String, DlmmBook>,
     /// Token-2022 scaled-UI multiplier per mint (absent = plain token, multiplier 1)
     pub ui_multipliers: DashMap<String, f64>,
+    /// Token-2022 transfer fee and risk flags per tracked token mint
+    pub token_traits: DashMap<String, TokenTraits>,
     /// Every coin seen in a CoinGecko category, by Solana mint (price is CoinGecko's
     /// aggregate across all chains and venues). Used for the cross-issuer view.
     pub cg_coins: DashMap<String, CategoryCoin>,
@@ -159,22 +161,35 @@ impl Registry {
             }
         }
 
-        // Token-2022 scaled-UI multipliers: tracked tokens plus their other-issuer twins.
-        // Re-read every refresh because issuers schedule multiplier changes.
+        // Token-2022 extensions of every tracked token and its other-issuer twin: scaled-UI
+        // multiplier, transfer fee (per epoch) and risk flags. Re-read every refresh
+        // because issuers schedule multiplier and fee changes.
         let twins = self.issuer_twins();
         let mut mmints: Vec<String> = twins
             .iter()
             .flat_map(|(x, o)| [x.clone(), o.mint.clone()])
+            .chain(
+                self.pools
+                    .iter()
+                    .filter(|p| p.role == Role::Asset)
+                    .map(|p| p.token_mint.clone()),
+            )
             .collect();
         mmints.sort();
         mmints.dedup();
         if !mmints.is_empty() {
             let now = Utc::now().timestamp();
+            let epoch = rpc.raw("getEpochInfo", serde_json::json!([])).await?["epoch"]
+                .as_u64()
+                .unwrap_or(u64::MAX);
             let (_, accts) = rpc.get_multiple(&mmints).await?;
             for (m, a) in mmints.iter().zip(accts) {
-                if let Some(mult) = a.and_then(|a| dex::decode_scaled_ui_multiplier(&a.data, now)) {
+                let Some(a) = a else { continue };
+                if let Some(mult) = dex::decode_scaled_ui_multiplier(&a.data, now) {
                     self.ui_multipliers.insert(m.clone(), mult);
                 }
+                self.token_traits
+                    .insert(m.clone(), dex::decode_token_traits(&a.data, epoch));
             }
         }
 
@@ -334,6 +349,11 @@ impl Registry {
                 .iter()
                 .map(|r| (r.key().clone(), *r.value()))
                 .collect(),
+            token_traits: self
+                .token_traits
+                .iter()
+                .map(|r| (r.key().clone(), *r.value()))
+                .collect(),
         }
     }
 }
@@ -343,6 +363,7 @@ pub struct Snapshot {
     pub decimals: HashMap<String, u8>,
     pub rate_pools: HashMap<String, String>,
     pub dlmm_books: HashMap<String, DlmmBook>,
+    pub token_traits: HashMap<String, TokenTraits>,
 }
 
 impl Snapshot {
@@ -389,6 +410,11 @@ impl Snapshot {
                         .map_or(step as f64 / 20_000.0, |b| b.half_spread)
             }
         })
+    }
+
+    /// Token-2022 transfer fee of `mint` (0 for plain tokens or before it's been read).
+    pub fn transfer_fee(&self, mint: &str) -> f64 {
+        self.token_traits.get(mint).map_or(0.0, |t| t.transfer_fee)
     }
 
     /// USD notional that moves this pool's price by 1.0 (100%) under the linear
