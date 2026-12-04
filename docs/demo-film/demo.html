@@ -11,11 +11,13 @@
 <script src="capture/data.js"></script>
 <script>
 // ATOMIQ product demo. One deterministic draw(t) over a capture of the live dashboard
-// (capture.js: screenshot + panel positions + live numbers). ?aspect=wide|tall.
+// (capture.js: screenshot + panel positions + live numbers). ?aspect=wide|tall|feed (feed = 4:5).
 
 const Q = new URLSearchParams(location.search);
-const TALL = Q.get('aspect') === 'tall';
-const W = TALL ? 1080 : 1920, H = TALL ? 1920 : 1080;
+const MODE = ['tall', 'feed'].includes(Q.get('aspect')) ? Q.get('aspect') : 'wide';   // feed = 4:5
+const TALL = MODE !== 'wide';                       // narrow layouts (9:16 and 4:5) share camera boxes
+const pick = (wide, tall, feed) => MODE === 'wide' ? wide : MODE === 'tall' ? tall : feed;
+const W = pick(1920, 1080, 1080), H = pick(1080, 1920, 1350);
 const DUR = 112;
 const cv = document.getElementById('c'); cv.width = W; cv.height = H;
 const ctx = cv.getContext('2d');
@@ -37,7 +39,7 @@ const fromRect = (r, pad = 0) => box(r.x + r.w / 2, r.y + r.h / 2, r.w + pad * 2
 const DATE = new Date(FX.when).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
 
 // ---------- camera ----------
-const REG = TALL ? { x: 540, y: 760, w: 900, h: 1240 } : { x: 960, y: 420, w: 1800, h: 720 };
+const REG = pick({ x: 960, y: 420, w: 1800, h: 720 }, { x: 540, y: 760, w: 900, h: 1240 }, { x: 540, y: 600, w: 1000, h: 680 });
 function fit(b, pad = 1) {
   const z = Math.min(REG.w / (b.w * pad), REG.h / (b.h * pad));
   return { x: b.x - (REG.x - W / 2) / z, y: b.y - (REG.y - H / 2) / z, z };
@@ -103,7 +105,7 @@ function CAM() {
     K.push([b[1] - 0.05, fit(bx, 1.03)]);
   });
   const all = box(PW / 2, PH / 2, PW, PH);
-  K.push([97, K[K.length - 1][1]], [99.4, fit(all, 1.02)], [100.8, fit(all, 1.02)], [103, fit(WE.box, TALL ? 1.1 : 1.35)], [DUR, fit(WE.box, TALL ? 1.15 : 1.42)]);
+  K.push([97, K[K.length - 1][1]], [99.4, fit(all, 1.02)], [100.8, fit(all, 1.02)], [103, fit(WE.box, pick(1.35, 1.1, 1.12))], [DUR, fit(WE.box, pick(1.42, 1.15, 1.17))]);
   return K;
 }
 let KEYS = null;
@@ -212,6 +214,67 @@ function wrap(text, font, maxW) {
   for (const w of text.split(' ')) { const s = cur ? cur + ' ' + w : w; if (ctx.measureText(s).width > maxW && cur) { out.push(cur); cur = w; } else cur = s; }
   if (cur) out.push(cur); return out;
 }
+// 4:5 only: one big number per scene, in its own band above the picture (read off the capture)
+const fmt = (v, d = 0) => v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
+const STATS = [
+  { v: FX.live, f: (x) => `${fmt(x)} / ${FX.pools}`, label: 'POOLS PRICED LIVE' },
+  { v: FX.tokens, f: (x) => fmt(x), label: `TOKENS FOUND BY COINGECKO · ${FX.stocks} STOCKS` },
+  { v: FX.quoted, f: (x) => `\u25C6 ${fmt(x)}`, label: 'VENUES PRICED BY PINNED JUPITER QUOTES' },
+  { v: 4, f: (x) => fmt(x), label: 'ON-CHAIN CHECKS PER TOKEN' },
+  { v: FX.route_checks, f: (x) => fmt(x), label: 'ROUTE CHECKS THIS RUN' },
+  { v: FX.above, f: (x) => fmt(x), label: 'ROUTES ABOVE THE BAR, AFTER ALL COSTS', from: 0 },
+  { v: FX.verified, f: (x) => `${fmt(x)} \u2192 ${FX.profitable}`, label: 'CHECKED BY JUPITER \u2192 SURVIVED' },
+  { v: FX.sim.ix, f: (x) => fmt(x), label: `INSTRUCTIONS · ONE TRANSACTION · ${FX.sim.bytes} BYTES` },
+  { v: FX.sim.profit, f: (x) => `\u2212$${fmt(Math.abs(x), 3)}`, label: 'SHORT, SO EVERYTHING REVERTED', red: true },
+  ...(FX.xi ? [{ v: FX.xi.live, f: (x) => `+${fmt(x)} bps`, label: `${FX.xi.sym} VS ${FX.xi.twin}, PER SHARE, LIVE` }] : [null]),
+];
+function header(t) {
+  // solid band at the top, soft feathered sides: panels fade out instead of being cut off
+  const bandH = REG.y - REG.h / 2;
+  let g = ctx.createLinearGradient(0, bandH - 30, 0, bandH + 40);
+  g.addColorStop(0, 'rgba(6,10,20,1)'); g.addColorStop(1, 'rgba(6,10,20,0)');
+  ctx.fillStyle = C.bg; ctx.fillRect(0, 0, W, bandH - 30); ctx.fillStyle = g; ctx.fillRect(0, bandH - 30, W, 70);
+  for (const [x0, x1] of [[0, 110], [W, W - 110]]) {
+    g = ctx.createLinearGradient(x0, 0, x1, 0);
+    g.addColorStop(0, 'rgba(6,10,20,1)'); g.addColorStop(1, 'rgba(6,10,20,0)');
+    ctx.fillStyle = g; ctx.fillRect(Math.min(x0, x1), 0, 110, H);
+  }
+  // chapter rail: one dot per scene, the current one lit
+  const live = seg(t, 12.4, 13.4) * (1 - seg(t, 97.0, 98.0));
+  if (live > 0) {
+    const n = BEATS.length, x0 = 190, x1 = W - 190, y = 64;
+    ctx.save(); ctx.globalAlpha = live;
+    ctx.strokeStyle = 'rgba(140,140,136,0.35)'; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.moveTo(x0, y); ctx.lineTo(x1, y); ctx.stroke();
+    const p = clamp((t - BEATS[0][0]) / (BEATS[n - 1][1] - BEATS[0][0]));
+    ctx.strokeStyle = C.gold; ctx.beginPath(); ctx.moveTo(x0, y); ctx.lineTo(lerp(x0, x1, p), y); ctx.stroke();
+    BEATS.forEach((b, i) => {
+      const x = lerp(x0, x1, i / (n - 1)), on = Math.min(seg(t, b[0], b[0] + 0.6), 1 - seg(t, b[1] - 0.3, b[1] + 0.3));
+      const done = t >= b[0];
+      ctx.fillStyle = done ? C.gold : '#2a2f3a';
+      ctx.beginPath(); ctx.arc(x, y, 4 + 3 * on, 0, TAU); ctx.fill();
+      if (on > 0) { ctx.globalAlpha = live * on * 0.5; glowDot(x, y, 4, C.gold2, 1, 4); ctx.globalAlpha = live; }
+    });
+    ctx.restore();
+  }
+  // the scene's number, counting up
+  BEATS.forEach((b, i) => {
+    const st = STATS[i]; if (!st) return;
+    const t0 = b[0] + 0.7, a = Math.min(seg(t, t0, t0 + 0.5), 1 - seg(t, b[1] - 0.5, b[1]));
+    if (a <= 0) return;
+    const k = ss(clamp((t - t0) / 1.1)), v = (st.from ?? 0) + (st.v - (st.from ?? 0)) * k;
+    const shown = Number.isInteger(st.v) ? Math.round(v) : v;
+    ctx.save(); ctx.globalAlpha = a; ctx.textAlign = 'center';
+    ctx.translate(0, (1 - ss(clamp((t - t0) / 0.7))) * 10);
+    ctx.font = `600 84px ${F.disp}`; ctx.letterSpacing = '1px';
+    const gr = ctx.createLinearGradient(0, 110, 0, 190);
+    if (st.red) { gr.addColorStop(0, '#ffb0b0'); gr.addColorStop(1, C.red); } else { gr.addColorStop(0, '#fff3c4'); gr.addColorStop(1, C.gold); }
+    ctx.fillStyle = gr; ctx.fillText(st.f(shown), W / 2, 186);
+    ctx.font = `500 17px ${F.mono}`; ctx.letterSpacing = '4px'; ctx.fillStyle = C.grey;
+    ctx.fillText(st.label, W / 2, 228);
+    ctx.restore();
+  });
+}
 function captions(t) {
   screen();
   // a dark band below the picture, so captions never sit on the dashboard
@@ -219,14 +282,15 @@ function captions(t) {
   const g = ctx.createLinearGradient(0, top - 60, 0, top + 40);
   g.addColorStop(0, 'rgba(6,10,20,0)'); g.addColorStop(1, 'rgba(6,10,20,1)');
   ctx.fillStyle = g; ctx.fillRect(0, top - 60, W, 100); ctx.fillStyle = C.bg; ctx.fillRect(0, top + 40, W, H);
-  const maxW = TALL ? 864 : 1560;
+  if (MODE === 'feed') header(t);
+  const maxW = pick(1560, 864, 920);
   for (const [t0, t1, label, head, sub] of CAPS) {
     const a = Math.min(seg(t, t0, t0 + 0.5), 1 - seg(t, t1 - 0.5, t1));
     if (a <= 0) continue;
-    const hs = TALL ? 50 : 48, ls = TALL ? 21 : 19, bs = TALL ? 26 : 24;
+    const hs = pick(48, 50, 44), ls = pick(19, 21, 18), bs = pick(24, 26, 23);
     const hF = `500 ${hs}px ${F.disp}`, bF = `400 ${bs}px ${F.ui}`;
     const hl = wrap(head, hF, maxW), bl = sub ? wrap(sub, bF, maxW) : [];
-    let y = TALL ? 1490 : 868;
+    let y = pick(868, 1490, 1040);
     ctx.save(); ctx.globalAlpha = a; ctx.textAlign = 'center';
     ctx.translate(0, (1 - ss(clamp((t - t0) / 0.6))) * 8);
     ctx.font = `500 ${ls}px ${F.mono}`; ctx.letterSpacing = `${ls * 0.3}px`; ctx.fillStyle = C.gold; ctx.fillText(label, W / 2, y); y += hs * 1.35;
@@ -318,15 +382,15 @@ function draw(t, frame = Math.round(t * 30)) {
   const eA = seg(t, 104.8, 105.6) * (1 - seg(t, DUR - 1.6, DUR));
   if (eA > 0) {
     ctx.save(); ctx.globalAlpha = eA; ctx.textAlign = 'center';
-    let y = TALL ? 1500 : 860;
-    ctx.font = `500 ${TALL ? 40 : 36}px ${F.disp}`; ctx.fillStyle = C.gold2; ctx.fillText('Long-tail atomic arbitrage on Solana', W / 2, y);
-    y += TALL ? 72 : 56;
-    ctx.font = `400 ${TALL ? 19 : 20}px ${F.mono}`; ctx.fillStyle = C.grey; ctx.letterSpacing = '1px';
+    let y = pick(860, 1500, 1040);
+    ctx.font = `500 ${pick(36, 40, 36)}px ${F.disp}`; ctx.fillStyle = C.gold2; ctx.fillText('Long-tail atomic arbitrage on Solana', W / 2, y);
+    y += pick(56, 72, 60);
+    ctx.font = `400 ${pick(20, 19, 18)}px ${F.mono}`; ctx.fillStyle = C.grey; ctx.letterSpacing = '1px';
     const fine = TALL
       ? ['API keys optional: judges can run it in one command', 'Live trading switched off for now:', 'every trade is tested before it’s sent', `Data: CoinGecko API & GeckoTerminal · live, ${DATE}`, 'github.com/Midas3007/ATOMIQ']
       : ['API keys optional: judges can run it in one command', 'Live trading switched off for now: every trade is tested before it\u2019s sent',
          `Data: CoinGecko API & GeckoTerminal · live data, ${DATE}`, 'github.com/Midas3007/ATOMIQ'];
-    fine.forEach(l => { ctx.fillText(l, W / 2, y); y += TALL ? 32 : 31; });
+    fine.forEach(l => { ctx.fillText(l, W / 2, y); y += pick(31, 32, 29); });
     ctx.restore();
   }
   finish(t, frame);

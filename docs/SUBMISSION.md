@@ -37,7 +37,7 @@ The category endpoints were the best part: one call gives a self-updating list o
 **Anything Else?**
 Brand film (108 s, made in code with an original score): docs/film in the repo. Honest results: Jupiter has rejected every signal so far (31 checked), and each rejection fixed a real pricing bug (one-sided Meteora bins, 1% Token-2022 transfer fees). No profitable trade has been found yet. These pools sit within their fees of each other, and showing that safely is the point.
 
-**X caption** (fits the 280-character limit; attach `atomiq-demo-9x16.mp4`):
+**X caption** (fits the 280-character limit; attach `atomiq-demo-4x5.mp4`, the cut made for feeds):
 
 > ATOMIQ, my entry for the @coingecko x @SuperteamEarn Long Tail hackathon.
 >

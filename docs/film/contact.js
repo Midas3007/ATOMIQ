@@ -6,8 +6,8 @@ const BEATS = process.env.BEATS ? process.env.BEATS.split(',').map(Number) : [2.
 (async () => {
   const b = await chromium.launch();
   const shots = {};
-  for (const aspect of ['wide', 'tall']) {
-    const [w, h] = aspect === 'wide' ? [1920, 1080] : [1080, 1920];
+  for (const aspect of (process.env.ASPECTS || 'wide,tall').split(',')) {
+    const [w, h] = { wide: [1920, 1080], tall: [1080, 1920], feed: [1080, 1350] }[aspect];
     const p = await b.newPage({ viewport: { width: w, height: h } });
     p.on('pageerror', e => { console.error('page error:', e.message); process.exit(1); });
     await p.goto('file://' + (process.env.PAGE ? path.resolve(process.env.PAGE) : path.join(__dirname, 'film.html')) + '?aspect=' + aspect);
@@ -22,6 +22,6 @@ const BEATS = process.env.BEATS ? process.env.BEATS.split(',').map(Number) : [2.
   const fs = require('fs');
   const dir = process.argv[2] || 'contact';
   fs.mkdirSync(dir, { recursive: true });
-  for (const a of ['wide', 'tall']) shots[a].forEach((buf, i) => fs.writeFileSync(path.join(dir, `${a}-${String(BEATS[i]).padStart(5, '0')}.png`), buf));
+  for (const a of (process.env.ASPECTS || 'wide,tall').split(',')) shots[a].forEach((buf, i) => fs.writeFileSync(path.join(dir, `${a}-${String(BEATS[i]).padStart(5, '0')}.png`), buf));
   await b.close();
 })();

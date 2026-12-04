@@ -6,7 +6,7 @@ const path = require('path');
 const [aspect = 'wide', out = `film-${aspect}.mp4`, from = '0', to] = process.argv.slice(2);
 const FPS = 30;
 (async () => {
-  const [w, h] = aspect === 'tall' ? [1080, 1920] : [1920, 1080];
+  const [w, h] = { wide: [1920, 1080], tall: [1080, 1920], feed: [1080, 1350] }[aspect];
   const b = await chromium.launch();
   const p = await b.newPage({ viewport: { width: w, height: h } });
   p.on('pageerror', e => { console.error('page error:', e.message); process.exit(1); });

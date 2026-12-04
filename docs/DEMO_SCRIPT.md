@@ -1,6 +1,6 @@
 # ATOMIQ product demo: script
 
-The demo (1 min 52 s, in 16:9 and 9:16) is one continuous camera move over a capture of the live dashboard,
+The demo (1 min 52 s, in 16:9, 9:16 and 4:5) is one continuous camera move over a capture of the live dashboard,
 taken on 3 December 2026. It is built in code in [`demo-film/`](demo-film/): `capture.js` screenshots the
 running dashboard and records where each panel sits and the live numbers, `demo.html` draws the film, and
 `score.py` synthesises its lo-fi score. Every number in the captions is read from that capture. The captions
@@ -30,7 +30,7 @@ github.com/Midas3007/ATOMIQ.
 ## Uploading
 
 1. Upload `atomiq-demo-16x9.mp4` to YouTube with visibility set to **Unlisted** (anyone with the link can view
-   it). The 9:16 cut is for X, Shorts or Reels.
+   it). The 4:5 cut is for posts on X and Instagram, and the 9:16 cut for Shorts and Reels.
 2. Paste the link into `docs/SUBMISSION.md` and into the submission form.
 
 ## Re-rendering
@@ -44,5 +44,5 @@ PAGE=docs/demo-film/demo.html node docs/film/render.js wide demo-wide.mp4
 docs/film/finish.sh demo-score.wav atomiq-demo-16x9.mp4 demo-wide.mp4
 ```
 
-`sim_output.txt` is the saved output of `longtail simulate <USDG mint> --size 100 --symbol USDG`. Repeat with `tall` for the 9:16 cut.
+`sim_output.txt` is the saved output of `longtail simulate <USDG mint> --size 100 --symbol USDG`. Repeat with `tall` for the 9:16 cut and `feed` for the 4:5 cut.
 The older captioned screen recording is still in [`demo/record_demo.js`](demo/record_demo.js).
