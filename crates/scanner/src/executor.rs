@@ -325,6 +325,9 @@ pub struct SimReport {
     pub logs_tail: Vec<String>,
     pub leg1_route: Vec<String>,
     pub leg2_route: Vec<String>,
+    /// USDC the on-chain profit guard required before the repay (None = no guard)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub guard_usdc: Option<f64>,
 }
 
 pub struct Executor<'a> {
@@ -392,13 +395,18 @@ impl<'a> Executor<'a> {
             let Some(sig) = sig["signature"].as_str() else {
                 continue;
             };
-            let tx = self
+            // newer transaction versions exist on mainnet; ask for them, and skip any this
+            // RPC can't serve rather than giving up on the search
+            let Ok(tx) = self
                 .rpc
                 .raw(
                     "getTransaction",
-                    json!([sig, {"encoding":"json","maxSupportedTransactionVersion":0}]),
+                    json!([sig, {"encoding":"json","maxSupportedTransactionVersion":1}]),
                 )
-                .await?;
+                .await
+            else {
+                continue;
+            };
             let Some(payer) = tx["transaction"]["message"]["accountKeys"][0].as_str() else {
                 continue;
             };
@@ -423,13 +431,8 @@ impl<'a> Executor<'a> {
         bail!("no funded account found for simulation; set execution.sim_payer")
     }
 
-    pub async fn simulate(
-        &self,
-        token: &str,
-        size_usd: f64,
-        with_usdc_buffer: bool,
-    ) -> Result<SimReport> {
-        let (wallet, impersonated) = self.sim_wallet(with_usdc_buffer).await?;
+    /// Quote both legs and assemble the atomic transaction for `wallet` (not compiled).
+    pub async fn build(&self, wallet: Pubkey, token: &str, size_usd: f64, opts: &BuildOpts) -> Result<Built> {
         let usdc = pk(USDC)?;
         let user_usdc = ata(&wallet, &usdc, &TOKEN_PROGRAM);
         let amount = (size_usd * 1e6).round() as u64;
@@ -449,26 +452,22 @@ impl<'a> Executor<'a> {
         let ex = self.cfg;
         let q1 = self
             .jup
-            .quote(
-                USDC,
-                token,
-                amount,
-                ex.slippage_bps,
-                ex.max_accounts_per_leg,
-            )
+            .quote(USDC, token, amount, ex.slippage_bps, ex.max_accounts_per_leg)
             .await?;
         let leg2_in = (q1.out_amount as f64 * (1.0 - ex.leg2_haircut_bps / 1e4)).floor() as u64;
         let q2 = self
             .jup
-            .quote(
-                token,
-                USDC,
-                leg2_in,
-                ex.slippage_bps,
-                ex.max_accounts_per_leg,
-            )
+            .quote(token, USDC, leg2_in, ex.slippage_bps, ex.max_accounts_per_leg)
             .await?;
         let quoted_profit_usd = (q2.out_amount as f64 - amount as f64 - fee as f64) / 1e6;
+
+        // Jito tip: a share of the quoted profit (bigger tips land more often), within bounds.
+        let tip_lamports = match opts.tip_share_sol_usd {
+            Some((share, sol_usd)) if quoted_profit_usd > 0.0 && sol_usd > 0.0 => {
+                ((quoted_profit_usd * share / sol_usd * 1e9) as u64).clamp(ex.tip_lamports, opts.max_tip_lamports.max(ex.tip_lamports))
+            }
+            _ => ex.tip_lamports,
+        };
 
         let s1 = self.jup.swap_instructions(&q1, &wallet).await?;
         let s2 = self.jup.swap_instructions(&q2, &wallet).await?;
@@ -489,12 +488,20 @@ impl<'a> Executor<'a> {
         ixs.extend(s1.cleanup);
         ixs.push(s2.swap);
         ixs.extend(s2.cleanup);
-        ixs.push(
-            self.reserve
-                .flash_repay(wallet, user_usdc, amount, borrow_index),
-        );
+        // Profit guard: a USDC transfer to ourselves of (balance before + borrowed + fee +
+        // minimum profit). The token program checks the balance before it notices source ==
+        // destination, so this fails, and the whole transaction with it, unless the round
+        // trip really brought back at least that much. Nothing moves when it passes.
+        let mut guard_raw = None;
+        if let Some(g) = &opts.guard {
+            let min_raw = (g.min_profit_usd * 1e6).ceil() as i64;
+            let need = ((g.start_balance_raw + amount + fee) as i64 + min_raw).max(0) as u64;
+            guard_raw = Some(need);
+            ixs.push(token_balance_guard(&user_usdc, &wallet, need));
+        }
+        ixs.push(self.reserve.flash_repay(wallet, user_usdc, amount, borrow_index));
         let tip_to = pk(JITO_TIP_ACCOUNTS[rand_index(JITO_TIP_ACCOUNTS.len())])?;
-        ixs.push(system_transfer(&wallet, &tip_to, ex.tip_lamports));
+        ixs.push(system_transfer(&wallet, &tip_to, tip_lamports));
 
         let mut alt_addrs = s1.alts;
         for a in s2.alts {
@@ -503,19 +510,31 @@ impl<'a> Executor<'a> {
             }
         }
         let alts = load_alts(self.rpc, &alt_addrs).await?;
-        let msg = v0::Message::try_compile(&wallet, &ixs, &alts, Hash::default())
-            .map_err(|e| anyhow!("compile v0 message: {e}"))?;
-        let n_sigs = msg.header.num_required_signatures as usize;
-        let tx = VersionedTransaction {
-            signatures: vec![Signature::default(); n_sigs],
-            message: VersionedMessage::V0(msg),
-        };
+        Ok(Built {
+            wallet,
+            user_usdc,
+            token_mint: token.to_string(),
+            size_usd,
+            amount,
+            fee,
+            quoted_profit_usd,
+            tip_lamports,
+            guard_raw,
+            ixs,
+            alts,
+            leg1_route: q1.route,
+            leg2_route: q2.route,
+        })
+    }
+
+    /// Simulate a built transaction against live mainnet state (sigVerify off).
+    pub async fn simulate_built(&self, b: &Built, impersonated: bool) -> Result<SimReport> {
+        let tx = b.compile(Hash::default())?;
         let bytes = bincode::serialize(&tx)?;
         let tx_bytes = bytes.len();
-
         let pre = self
             .rpc
-            .token_balance(&user_usdc.to_string())
+            .token_balance(&b.user_usdc.to_string())
             .await?
             .unwrap_or(0);
         let sim = self
@@ -526,20 +545,20 @@ impl<'a> Executor<'a> {
                     base64::engine::general_purpose::STANDARD.encode(&bytes),
                     {"encoding":"base64","sigVerify":false,"replaceRecentBlockhash":true,
                      "commitment":"processed",
-                     "accounts":{"encoding":"base64","addresses":[user_usdc.to_string()]}}
+                     "accounts":{"encoding":"base64","addresses":[b.user_usdc.to_string()]}}
                 ]),
             )
             .await;
 
         let mut report = SimReport {
-            token_mint: token.to_string(),
-            size_usd,
-            wallet: wallet.to_string(),
+            token_mint: b.token_mint.clone(),
+            size_usd: b.size_usd,
+            wallet: b.wallet.to_string(),
             impersonated,
-            quoted_profit_usd,
-            kamino_fee_usd: fee as f64 / 1e6,
-            tip_lamports: ex.tip_lamports,
-            instructions: ixs.len(),
+            quoted_profit_usd: b.quoted_profit_usd,
+            kamino_fee_usd: b.fee as f64 / 1e6,
+            tip_lamports: b.tip_lamports,
+            instructions: b.ixs.len(),
             tx_bytes,
             fits: tx_bytes <= 1232,
             success: false,
@@ -547,8 +566,9 @@ impl<'a> Executor<'a> {
             units_consumed: None,
             usdc_delta: None,
             logs_tail: vec![],
-            leg1_route: q1.route,
-            leg2_route: q2.route,
+            leg1_route: b.leg1_route.clone(),
+            leg2_route: b.leg2_route.clone(),
+            guard_usdc: b.guard_raw.map(|g| g as f64 / 1e6),
         };
         match sim {
             Err(e) => report.error = Some(e.to_string()),
@@ -581,6 +601,101 @@ impl<'a> Executor<'a> {
             }
         }
         Ok(report)
+    }
+
+    pub async fn simulate(
+        &self,
+        token: &str,
+        size_usd: f64,
+        with_usdc_buffer: bool,
+    ) -> Result<SimReport> {
+        self.simulate_guarded(token, size_usd, with_usdc_buffer, None).await
+    }
+
+    /// Like `simulate`, optionally with the on-chain profit guard set to `min_profit_usd`.
+    pub async fn simulate_guarded(
+        &self,
+        token: &str,
+        size_usd: f64,
+        with_usdc_buffer: bool,
+        min_profit_usd: Option<f64>,
+    ) -> Result<SimReport> {
+        let (wallet, impersonated) = self.sim_wallet(with_usdc_buffer).await?;
+        let guard = match min_profit_usd {
+            Some(m) => {
+                let user_usdc = ata(&wallet, &pk(USDC)?, &TOKEN_PROGRAM);
+                let start = self.rpc.token_balance(&user_usdc.to_string()).await?.unwrap_or(0);
+                Some(Guard { start_balance_raw: start, min_profit_usd: m })
+            }
+            None => None,
+        };
+        let b = self
+            .build(wallet, token, size_usd, &BuildOpts { guard, ..Default::default() })
+            .await?;
+        self.simulate_built(&b, impersonated).await
+    }
+}
+
+/// Minimum USDC the round trip must leave in the wallet before the repay.
+#[derive(Debug, Clone, Copy)]
+pub struct Guard {
+    pub start_balance_raw: u64,
+    /// Can be negative in tests (a guard that is meant to pass on a losing round trip).
+    pub min_profit_usd: f64,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct BuildOpts {
+    pub guard: Option<Guard>,
+    /// (share of quoted profit paid as the Jito tip, SOL price in USD)
+    pub tip_share_sol_usd: Option<(f64, f64)>,
+    pub max_tip_lamports: u64,
+}
+
+/// An assembled atomic round trip, ready to compile against a blockhash.
+pub struct Built {
+    pub wallet: Pubkey,
+    pub user_usdc: Pubkey,
+    pub token_mint: String,
+    pub size_usd: f64,
+    pub amount: u64,
+    pub fee: u64,
+    pub quoted_profit_usd: f64,
+    pub tip_lamports: u64,
+    pub guard_raw: Option<u64>,
+    pub ixs: Vec<Instruction>,
+    pub alts: Vec<AddressLookupTableAccount>,
+    pub leg1_route: Vec<String>,
+    pub leg2_route: Vec<String>,
+}
+
+impl Built {
+    /// Unsigned v0 transaction (placeholder signatures) against `blockhash`.
+    pub fn compile(&self, blockhash: Hash) -> Result<VersionedTransaction> {
+        let msg = v0::Message::try_compile(&self.wallet, &self.ixs, &self.alts, blockhash)
+            .map_err(|e| anyhow!("compile v0 message: {e}"))?;
+        let n_sigs = msg.header.num_required_signatures as usize;
+        Ok(VersionedTransaction {
+            signatures: vec![Signature::default(); n_sigs],
+            message: VersionedMessage::V0(msg),
+        })
+    }
+}
+
+/// SPL Token `Transfer` of `amount` from `account` to itself, signed by `owner`. The token
+/// program rejects it with InsufficientFunds when the balance is below `amount`, and does
+/// nothing otherwise, so it works as an on-chain "balance >= amount" assertion.
+pub fn token_balance_guard(account: &Pubkey, owner: &Pubkey, amount: u64) -> Instruction {
+    let mut data = vec![3u8]; // TokenInstruction::Transfer
+    data.extend_from_slice(&amount.to_le_bytes());
+    Instruction {
+        program_id: TOKEN_PROGRAM,
+        accounts: vec![
+            AccountMeta::new(*account, false),
+            AccountMeta::new(*account, false),
+            AccountMeta::new_readonly(*owner, true),
+        ],
+        data,
     }
 }
 

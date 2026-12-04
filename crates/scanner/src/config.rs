@@ -19,6 +19,52 @@ pub struct Config {
     pub execution: ExecutionConfig,
     #[serde(default)]
     pub venue_quotes: VenueQuotesConfig,
+    #[serde(default)]
+    pub live: LiveConfig,
+}
+
+/// Live sending (back-running) as Jito bundles. Off unless `enabled = true` here AND
+/// `watch --live` AND a keypair file named by `keypair_env`: all three, on purpose.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+pub struct LiveConfig {
+    pub enabled: bool,
+    /// Environment variable holding the path to the bot wallet's keypair file
+    /// (solana-keygen JSON). The key never goes in the repo or the config.
+    pub keypair_env: String,
+    pub jito_url: String,
+    /// Largest flash-loan size the bot may send, USD.
+    pub max_trade_usd: f64,
+    /// The on-chain guard makes the transaction fail unless it nets at least this much,
+    /// after the Jito tip and fees.
+    pub min_profit_usd: f64,
+    /// Share of the quoted profit paid as the Jito tip (higher lands more often).
+    pub tip_share: f64,
+    pub max_tip_lamports: u64,
+    /// Simulate on mainnet before sending (adds ~0.3 s; a failing bundle costs nothing anyway).
+    pub simulate_before_send: bool,
+    pub max_sends_per_hour: u32,
+    /// A pool whose price moves this much in one update counts as a jump (a big swap
+    /// just went through): its token jumps the verification queue.
+    pub jump_bps: f64,
+    pub live_jsonl: String,
+}
+impl Default for LiveConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            keypair_env: "ATOMIQ_KEYPAIR".into(),
+            jito_url: "https://mainnet.block-engine.jito.wtf/api/v1".into(),
+            max_trade_usd: 500.0,
+            min_profit_usd: 0.10,
+            tip_share: 0.5,
+            max_tip_lamports: 5_000_000,
+            simulate_before_send: true,
+            max_sends_per_hour: 60,
+            jump_bps: 30.0,
+            live_jsonl: "live.jsonl".into(),
+        }
+    }
 }
 
 /// Pricing venues we don't decode from a buy and a sell Jupiter quote through the pool.

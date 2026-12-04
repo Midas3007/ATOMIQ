@@ -162,7 +162,16 @@ pub fn evaluate(
             // A pool with no trades in the last hour (CoinGecko's transactions.h1, refreshed every
             // few minutes) can hold a frozen price the market has moved away from: its on-chain
             // quote looks like an edge nobody can fill. Route only through pools that trade.
-            .filter(|p| source != Source::Live || p.info.tx_h1 != Some(0))
+            // A pool whose price changed on-chain within the hour is trading, whatever the
+            // (up to 5-minute-old) CoinGecko count says.
+            .filter(|p| {
+                source != Source::Live
+                    || p.info.tx_h1 != Some(0)
+                    || p.live
+                        .as_ref()
+                        .and_then(|l| l.moved_at)
+                        .is_some_and(|m| (Utc::now() - m).num_seconds() < 3600)
+            })
             .filter_map(|p| price_leg(snap, p, source))
             .collect();
         if quotes.len() < 2 {

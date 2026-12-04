@@ -5,6 +5,7 @@ mod dex;
 mod discovery;
 mod executor;
 mod jupiter;
+mod live;
 mod market_hours;
 mod output;
 mod registry;
@@ -72,7 +73,14 @@ enum Cmd {
         dashboard: String,
         #[arg(long)]
         no_dashboard: bool,
+        /// Send real trades through Jito (also needs `[live] enabled = true` and the keypair
+        /// file named by `ATOMIQ_KEYPAIR`). Every bundle carries the on-chain profit guard.
+        #[arg(long)]
+        live: bool,
     },
+    /// Pre-flight for live trading: keypair, balances, Jito, settings, and an optional
+    /// guarded dry run on a token. Signs and sends nothing.
+    LiveCheck { mint: Option<String> },
     /// Build the full flash-loan transaction for USDC -> token -> USDC and simulate it on mainnet
     Simulate {
         mint: String,
@@ -85,6 +93,10 @@ enum Cmd {
         /// Name to show on the dashboard (defaults to the shortened mint)
         #[arg(long)]
         symbol: Option<String>,
+        /// Add the on-chain profit guard: the transaction fails unless the round trip
+        /// returns at least this much USDC profit (negative values are for testing)
+        #[arg(long, allow_hyphen_values = true)]
+        min_profit: Option<f64>,
     },
     /// Decode one pool account and print what the scanner sees (sanity-check offsets)
     VerifyPool { address: String },
@@ -120,6 +132,7 @@ async fn main() -> Result<()> {
             size,
             with_usdc_buffer,
             symbol,
+            min_profit,
         } => {
             let jup = jupiter::Jupiter::new(&cfg.execution)?;
             let ex = executor::Executor::new(&cfg.execution, &rpc, &jup).await?;
@@ -128,10 +141,10 @@ async fn main() -> Result<()> {
                 ex.reserve.available_raw / 1_000_000,
                 ex.reserve.flash_fee * 1e4
             );
-            let r = ex.simulate(&mint, size, with_usdc_buffer).await?;
+            let r = ex.simulate_guarded(&mint, size, with_usdc_buffer, min_profit).await?;
             print_sim(&r);
             // log it like the watcher does, so the dashboard's simulation panel shows it
-            if !with_usdc_buffer {
+            if !with_usdc_buffer && min_profit.is_none() {
                 let token = symbol.unwrap_or_else(|| format!("{}…{}", &mint[..4], &mint[mint.len() - 4..]));
                 let line = serde_json::json!({"ts": chrono::Utc::now(), "manual": true,
                     "signal": {"token": token, "token_mint": mint}, "sim": r});
@@ -189,7 +202,13 @@ async fn main() -> Result<()> {
             feed,
             dashboard,
             no_dashboard,
-        } => watch(cfg, rpc, feed, (!no_dashboard).then_some(dashboard)).await,
+            live,
+        } => watch(cfg, rpc, feed, (!no_dashboard).then_some(dashboard), live).await,
+        Cmd::LiveCheck { mint } => {
+            let jup = jupiter::Jupiter::new(&cfg.execution)?;
+            let ex = executor::Executor::new(&cfg.execution, &rpc, &jup).await?;
+            live::live_check(&cfg, &rpc, &ex, mint.as_deref()).await
+        }
     }
 }
 
@@ -211,9 +230,23 @@ async fn poll_once(rpc: &Rpc, reg: &Registry) -> Result<()> {
     Ok(())
 }
 
-async fn watch(cfg: Config, rpc: Rpc, feed: Feed, dashboard_addr: Option<String>) -> Result<()> {
+async fn watch(cfg: Config, rpc: Rpc, feed: Feed, dashboard_addr: Option<String>, live: bool) -> Result<()> {
+    // Live sending needs both the flag and the config switch, and a keypair that matches.
+    let trader = if live {
+        if !cfg.live.enabled {
+            bail!("--live given but `[live] enabled = false` in the config: refusing to send");
+        }
+        let t = live::LiveTrader::new(&cfg)?;
+        tracing::warn!(wallet = %t.wallet(), max_trade_usd = cfg.live.max_trade_usd,
+            min_profit_usd = cfg.live.min_profit_usd, "LIVE trading on: guarded bundles go to Jito");
+        Some(t)
+    } else {
+        None
+    };
     let cfg = Arc::new(cfg);
     let reg = Arc::new(Registry::default());
+    reg.jump_centibps
+        .store((cfg.live.jump_bps.max(0.0) * 100.0) as u64, std::sync::atomic::Ordering::Relaxed);
     let wake = Arc::new(Notify::new());
     let dash: dashboard::SharedFeed = Default::default();
     {
@@ -303,6 +336,9 @@ async fn watch(cfg: Config, rpc: Rpc, feed: Feed, dashboard_addr: Option<String>
     {
         let cfg = cfg.clone();
         let dash = dash.clone();
+        let reg = reg.clone();
+        let mut trader = trader;
+        dash.lock().unwrap().live_on = trader.is_some();
         tokio::spawn(async move {
             let rpc = match rpc::Rpc::new(&cfg.rpc.http_url) {
                 Ok(r) => r,
@@ -313,7 +349,7 @@ async fn watch(cfg: Config, rpc: Rpc, feed: Feed, dashboard_addr: Option<String>
             };
             // CoinGecko trades endpoint: how recently each leg's pool actually traded
             let cg_activity = CoinGecko::new(&cfg.coingecko).ok();
-            let executor = if cfg.execution.simulate_verified {
+            let executor = if cfg.execution.simulate_verified || trader.is_some() {
                 match executor::Executor::new(&cfg.execution, &rpc, &jup).await {
                     Ok(x) => {
                         dash.lock().unwrap().kamino = Some(serde_json::json!({
@@ -335,13 +371,28 @@ async fn watch(cfg: Config, rpc: Rpc, feed: Feed, dashboard_addr: Option<String>
                 Default::default();
             let cooldown = Duration::from_secs(cfg.execution.verify_cooldown_secs);
             while let Some(o) = verify_rx.recv().await {
-                if last
-                    .get(&o.token_mint)
-                    .is_some_and(|t| t.elapsed() < cooldown)
+                // a big swap just moved one of this route's pools: skip the cooldown
+                let jump = reg.recent_jump(&o.token_mint, &[&o.buy.pool, &o.sell.pool], JUMP_FRESH_SECS);
+                if jump.is_none()
+                    && last
+                        .get(&o.token_mint)
+                        .is_some_and(|t| t.elapsed() < cooldown)
                 {
                     continue;
                 }
                 last.insert(o.token_mint.clone(), std::time::Instant::now());
+                // Live fast path: build, guard, sign and send straight away. Jupiter's own
+                // quote inside the build is the check; the on-chain guard makes a loss revert.
+                if let (Some(t), Some(ex)) = (trader.as_mut(), executor.as_ref()) {
+                    let sol_usd = reg.snapshot().usdc_rate(dex::WSOL, true).map(|r| r.0);
+                    let r = t.attempt(ex, &rpc, &o, sol_usd, jump).await;
+                    tracing::info!(token = %o.token, outcome = %r.outcome, quoted = ?r.quoted_profit_usd,
+                        bundle = ?r.bundle_id, status = ?r.bundle_status, ms = r.latency_ms, error = ?r.error, "LIVE");
+                    let line = serde_json::json!({"ts": chrono::Utc::now(), "signal": o, "live": r});
+                    dash.lock().unwrap().live_attempt(line.clone(), &r);
+                    let _ = append_line(&cfg.live.live_jsonl, &line.to_string());
+                    continue;
+                }
                 let mut activity = Vec::new();
                 if let Some(cg) = &cg_activity {
                     for pool in [&o.buy.pool, &o.sell.pool] {
@@ -433,8 +484,12 @@ async fn watch(cfg: Config, rpc: Rpc, feed: Feed, dashboard_addr: Option<String>
                         .filter(|o| o.actionable)
                         .filter(|o| {
                             let route = dashboard::Feed::route_key(&o.buy.pool, &o.sell.pool);
-                            let held = d.route_muted(&route, cfg.execution.repeat_reject_mute_secs)
-                                || d.suppress(&o.token_mint, o.net_bps, cfg.execution.reject_cooldown_secs);
+                            let jumped = reg
+                                .recent_jump(&o.token_mint, &[&o.buy.pool, &o.sell.pool], JUMP_FRESH_SECS)
+                                .is_some();
+                            let held = !jumped
+                                && (d.route_muted(&route, cfg.execution.repeat_reject_mute_secs)
+                                    || d.suppress(&o.token_mint, o.net_bps, cfg.execution.reject_cooldown_secs));
                             d.suppressed_total += held as u64;
                             !held
                         })
@@ -457,6 +512,9 @@ async fn watch(cfg: Config, rpc: Rpc, feed: Feed, dashboard_addr: Option<String>
         }
     }
 }
+
+/// How long after a price jump its route skips the verify cooldown and rejection mutes.
+const JUMP_FRESH_SECS: i64 = 30;
 
 fn append_line(path: &str, line: &str) -> Result<()> {
     use std::io::Write;
@@ -494,6 +552,9 @@ fn print_sim(r: &executor::SimReport) {
         if r.fits { "fits" } else { "TOO LARGE > 1232" },
         r.units_consumed
     );
+    if let Some(g) = r.guard_usdc {
+        println!("  guard      wallet must hold >= {g:.6} USDC before the repay, or the tx fails");
+    }
     println!(
         "  quoted     profit ${:.4} (Kamino fee ${:.4}, tip {} lamports)",
         r.quoted_profit_usd, r.kamino_fee_usd, r.tip_lamports

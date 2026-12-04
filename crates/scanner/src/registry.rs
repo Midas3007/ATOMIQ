@@ -26,6 +26,19 @@ pub struct LiveState {
     pub fee: f64,
     pub slot: u64,
     pub at: DateTime<Utc>,
+    /// Last time this pool's price actually changed on-chain (a trade or liquidity move).
+    pub moved_at: Option<DateTime<Utc>>,
+}
+
+/// A pool whose price moved more than `jump_bps` in one on-chain update: usually a large
+/// swap that just went through. Back-running trades the pool back toward its siblings.
+#[derive(Debug, Clone, Serialize)]
+pub struct Jump {
+    pub pool: String,
+    pub token_mint: String,
+    pub bps: f64,
+    pub slot: u64,
+    pub at: DateTime<Utc>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -75,6 +88,11 @@ pub struct Registry {
     decode_warned: DashMap<String, ()>,
     /// bumps whenever the set of pools changes (websocket task resubscribes on change)
     pub generation: AtomicU64,
+    /// latest price jump per token mint (see `Jump`)
+    pub jumps: DashMap<String, Jump>,
+    pub jumps_total: AtomicU64,
+    /// jump threshold in hundredths of a bp (0 = off); set from `[live] jump_bps`
+    pub jump_centibps: AtomicU64,
 }
 
 impl Registry {
@@ -258,11 +276,31 @@ impl Registry {
                             decoded.price_b_per_a_raw = b / a;
                         }
                     }
+                    let now = Utc::now();
+                    let old = p.live.as_ref().map(|l| (l.decoded.price_b_per_a_raw, l.moved_at));
+                    let new_px = decoded.price_b_per_a_raw;
+                    let mut moved_at = old.and_then(|(_, m)| m);
+                    if let Some((old_px, _)) = old {
+                        if old_px > 0.0 && new_px > 0.0 && old_px != new_px {
+                            moved_at = Some(now);
+                            let bps = (new_px / old_px - 1.0) * 1e4;
+                            let thr = self.jump_centibps.load(Ordering::Relaxed) as f64 / 100.0;
+                            if thr > 0.0 && bps.abs() >= thr && p.role == Role::Asset {
+                                self.jumps_total.fetch_add(1, Ordering::Relaxed);
+                                tracing::info!(pool = %addr, token = %p.token_symbol(), bps = format!("{bps:+.1}"), slot, "price jump");
+                                self.jumps.insert(
+                                    p.token_mint.clone(),
+                                    Jump { pool: addr.to_string(), token_mint: p.token_mint.clone(), bps, slot, at: now },
+                                );
+                            }
+                        }
+                    }
                     p.live = Some(LiveState {
                         decoded,
                         fee,
                         slot,
-                        at: Utc::now(),
+                        at: now,
+                        moved_at,
                     });
                 }
             }
@@ -396,7 +434,16 @@ impl Registry {
             fee: cost,
             slot: 0,
             at: Utc::now(),
+            // quote-priced venues: activity is unknown on-chain, CoinGecko's tx_h1 decides
+            moved_at: None,
         });
+    }
+
+    /// The size (bps) of a price jump on `token_mint` within the last `secs` seconds in one
+    /// of `pools`, if any: a big swap just moved that route, so it skips the cooldowns.
+    pub fn recent_jump(&self, token_mint: &str, pools: &[&str], secs: i64) -> Option<f64> {
+        let j = self.jumps.get(token_mint)?;
+        ((Utc::now() - j.at).num_seconds() < secs && pools.contains(&j.pool.as_str())).then_some(j.bps)
     }
 
     /// Lock-free copy of the state for the spread engine (avoids holding DashMap

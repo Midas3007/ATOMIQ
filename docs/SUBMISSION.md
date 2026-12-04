@@ -144,14 +144,18 @@ time. Showing that safely is the point of a scanner that verifies before it trad
 - Suspect gaps are flagged, and tokens Jupiter rejected are held back for 15 minutes unless the edge grows.
 - Stock pools are marked when US markets are closed.
 - Live trading is switched off for now: every trade is simulated against mainnet state before anything would be
-  sent, and sending goes live once the bot wallet is funded. API keys live only in the environment, never in the repo.
+  sent. Live back-running through Jito is built behind `watch --live` plus a config switch, with an on-chain
+  profit guard so a losing trade reverts. It stays off until the bot wallet is funded. API keys live only in the environment, never in the repo.
 
 ## What's next
 
-- Live sending as a Jito bundle from a small funded wallet, behind an explicit flag.
+- Turn on live back-running (built: price-jump detection, guarded Jito bundles, `watch --live`, `live-check`)
+  from a small funded wallet, and measure landing rates.
+- A paid RPC with a WebSocket feed, so jumps are seen per slot instead of every 2 s.
 - Native decoders for Meteora DAMM and Raydium CPMM (per-slot prices instead of per-minute).
 - CoinGecko WebSocket price triggers to wake the scanner on fast moves.
-- An optional on-chain guard program (profit assertion plus conditional tip).
+- Pay the Jito tip only on profit, through a tiny on-chain program (the profit guard itself already ships,
+  using the SPL Token program).
 
 ---
 

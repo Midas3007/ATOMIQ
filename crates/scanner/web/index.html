@@ -173,7 +173,7 @@ function funnel(s) {
     [st.verified_profitable, "profitable on Jupiter", "after flash fee and tx cost"],
     [st.simulated_total, "simulated", "full flash-loan tx on mainnet state"],
     [st.simulated_success, "simulation succeeded", "repay covered, tip paid"],
-    [0, "sent", "live trading switched off for now"],
+    [st.live_on ? st.live_sent : 0, "sent", st.live_on ? `guarded Jito bundles · ${n(st.live_landed)} landed · ${n(st.jumps_total)} price jumps seen` : "live trading switched off for now"],
   ];
   const c = st.closest;
   $("closest").innerHTML = c ? `Closest call since start: <b>${esc(c.route.token)}</b> ${esc(c.route.buy.dex)}/${esc(c.route.buy.quote)} → ${esc(c.route.sell.dex)}/${esc(c.route.sell.quote)},

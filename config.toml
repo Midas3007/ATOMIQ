@@ -102,3 +102,20 @@ compute_unit_price_micro_lamports = 10000
 tip_lamports = 10000                  # Jito tip, paid only if the bundle lands
 simulate_verified = true
 simulated_jsonl = "simulated.jsonl"
+
+[live]
+# Back-running as Jito bundles. Sending needs ALL of: enabled = true, `watch --live`, and
+# the env var below pointing at the bot wallet's keypair file. Every bundle carries an
+# on-chain profit guard, so it can only land if it nets at least min_profit_usd after the
+# tip; a bundle that fails is dropped by Jito and costs nothing.
+enabled = false
+keypair_env = "ATOMIQ_KEYPAIR"
+jito_url = "https://mainnet.block-engine.jito.wtf/api/v1"
+max_trade_usd = 500
+min_profit_usd = 0.10
+tip_share = 0.5                  # half the quoted profit goes to the Jito tip
+max_tip_lamports = 5000000       # 0.005 SOL
+simulate_before_send = true
+max_sends_per_hour = 60
+jump_bps = 30                    # one pool moving this much in one update = a big swap just hit it
+live_jsonl = "live.jsonl"

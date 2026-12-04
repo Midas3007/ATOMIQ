@@ -40,6 +40,14 @@ pub struct Feed {
     pub above_threshold: u64,
     /// best fee-netted edge seen since start, relative to its class bar: (route, margin bps)
     pub closest: Option<(Value, f64)>,
+    /// live sending switched on for this run (`watch --live` with `[live] enabled`)
+    pub live_on: bool,
+    pub live_attempts: u64,
+    /// bundles actually handed to Jito
+    pub live_sent: u64,
+    /// bundles Jito reports as landed on-chain
+    pub live_landed: u64,
+    pub live: VecDeque<Value>,
 }
 
 impl Feed {
@@ -55,6 +63,12 @@ impl Feed {
         self.verified_total += 1;
         self.verified_profitable += profitable as u64;
         Self::push(&mut self.verifications, v);
+    }
+    pub fn live_attempt(&mut self, v: Value, r: &crate::live::LiveReport) {
+        self.live_attempts += 1;
+        self.live_sent += r.bundle_id.is_some() as u64;
+        self.live_landed += r.landed_slot.is_some() as u64;
+        Self::push(&mut self.live, v);
     }
     pub fn simulation(&mut self, v: Value, success: bool) {
         self.simulated_total += 1;
@@ -262,6 +276,11 @@ pub fn build_state(reg: &Registry, cfg: &Config, feed: &SharedFeed) -> Value {
             "simulated_total": f.simulated_total,
             "simulated_success": f.simulated_success,
             "suppressed_total": f.suppressed_total,
+            "jumps_total": reg.jumps_total.load(std::sync::atomic::Ordering::Relaxed),
+            "live_on": f.live_on,
+            "live_attempts": f.live_attempts,
+            "live_sent": f.live_sent,
+            "live_landed": f.live_landed,
             "evaluations": f.evaluations,
             "route_checks": f.route_checks,
             "above_threshold": f.above_threshold,
@@ -287,6 +306,7 @@ pub fn build_state(reg: &Registry, cfg: &Config, feed: &SharedFeed) -> Value {
         "signals": f.signals,
         "verifications": f.verifications,
         "simulations": f.simulations,
+        "live": f.live,
     })
 }
 

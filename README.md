@@ -200,6 +200,30 @@ transaction simulated on mainnet came back short, so the repay failed and everyt
    using 130k–270k CU. Losing round trips revert at the repay as designed. With a USDC buffer the success
    path completes and the measured USDC delta matched the quote to the cent (−$0.4979 vs −$0.4979).
 
+4. **Live back-running (built, switched off by default).** When a big swap moves a pool by `[live] jump_bps`
+   (30 bps) in one update, ATOMIQ logs a **price jump**. For 30 seconds, that route skips the verify
+   cooldown and the rejection mutes, so it is checked first. With `watch --live` *and* `[live] enabled = true`,
+   a signal goes straight to a signed transaction sent to Jito as a bundle:
+
+   * **On-chain profit guard.** Just before `flash_repay`, the transaction makes an SPL Token transfer from the
+     wallet's USDC account to itself, for the starting balance plus the loan, the fee and the minimum profit.
+     The token program checks the balance before it notices a self-transfer, so the whole transaction fails
+     unless the trade made at least `min_profit_usd` after its tip.
+     Proven on mainnet state: `simulate <mint> --min-profit=0.05` reverts at the guard (`Custom:1`, insufficient
+     funds); `--min-profit=-1` passes.
+   * **Jito bundle.** A bundle that fails is dropped, never landed, so a losing attempt costs nothing.
+     The tip is a share (`tip_share`, 50%) of the quoted profit, capped by `max_tip_lamports`.
+   * **Limits.** At most `max_trade_usd` per trade and `max_sends_per_hour` sends. The keypair is read from the
+     file named by `ATOMIQ_KEYPAIR` and must match `execution.wallet`; it is never in the repo.
+   * **Pre-flight:** `longtail live-check [mint]` checks the keypair, balances, Jito and settings, then runs a
+     guarded dry run. It signs and sends nothing.
+   * Every attempt is logged to `live.jsonl`, and the dashboard's funnel counts bundles sent and landed.
+
+   Honest limits: Jupiter's free-tier rate limit puts each attempt at about 4–5 s, far slower than
+   co-located searchers, so wins will be rare. The public RPC's WebSocket drops 145 subscriptions within seconds,
+   so on it, jumps are seen by the 2 s poll feed; a paid RPC with `--feed ws` sees them per slot.
+   No bundle has been sent yet.
+
 Early live results: mid-price signals on thin Meteora DLMM pools (JTO, BONK, BRK.Bx) were all
 rejected by Jupiter. Their active bins hold little liquidity, so the quoted edge vanishes at any
 real size. Stablecoin round trips cost about 0.5 bps, so the flash-loan fee and tx cost decide FX profitability.
