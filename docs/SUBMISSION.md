@@ -5,20 +5,51 @@ Numbers below are from live runs on 3 Dec 2026; re-check the dashboard before su
 
 ---
 
-## Project name
+## The form, field by field
 
-ATOMIQ
+Answers in the order the Superteam Earn form asks. They're plain text, so they paste cleanly into its boxes.
 
-## One-liner (under 140 characters)
+**Link to Your Submission** (the single most useful link):
+https://github.com/Midas3007/ATOMIQ
+The README links the demo, the film, screenshots and how to run it.
 
-Finds price gaps in Solana's long tail with CoinGecko data and tests each as a flash-loan trade that reverts if it would lose.
+**Tweet Link:** the link to your X post with the 9:16 demo (caption below).
 
-## Links
+**Public GitHub repository:**
+https://github.com/Midas3007/ATOMIQ
 
-- **Repo:** https://github.com/Midas3007/ATOMIQ
-- **Demo video:** _(add the YouTube/Loom link)_
-- **Live demo:** the dashboard runs locally (`./target/release/longtail watch`, then open http://127.0.0.1:8787).
-  It is a bot with a local UI, so the track rules ask for the repo link here.
+**Demo video, up to 3 minutes:** the YouTube link to `atomiq-demo-16x9.mp4` (1:52), set to Unlisted.
+
+**Project name and one-line pitch:**
+ATOMIQ: finds price gaps in Solana's long tail with CoinGecko data and tests each as a flash-loan trade that reverts if it would lose.
+
+**What role does Coingecko API play in your project?**
+CoinGecko decides what ATOMIQ scans, sets the reference prices, and shows whether a pool is active. The coins/markets endpoint with the xStocks, tokenized pre-IPO and Ondo categories builds the universe of tokenized stocks automatically, so new listings appear without code changes. coins/list with platforms resolves each coin to its real Solana mint and avoids copycats. The on-chain token pools endpoint lists every pool for each token (DEX, reserve, 24h volume, swaps in the last hour), which is how ATOMIQ finds 168 pools across 43 tokens. On-chain search finds the SOL/USDT rate pools, simple/price gives reference prices for FX and alts, and the pool trades endpoint shows when each pool last traded whenever a signal fires. Ondo category prices drive a cross-issuer tracker comparing the same stock from two issuers per share. It works on any tier: Pro, the free Demo key, or keyless GeckoTerminal. CoinGecko and GeckoTerminal are credited under every table that shows their data.
+
+**How does your project use Solana?**
+ATOMIQ reads pool accounts straight from Solana mainnet and decodes them itself: Raydium CLMM (plus the Byreal and PancakeSwap forks), Orca Whirlpool, Meteora DLMM (including bin arrays, for the real bid and ask) and Raydium AMM v4. Venues without a decoder are priced from Jupiter quotes pinned to that exact pool. It reads Token-2022 extensions from each mint: transfer fees, transfer hooks, permanent delegates and xStocks share multipliers. Gaps that survive go through Jupiter re-quotes at real size, then become one atomic v0 transaction: a Kamino flash loan, two Jupiter swaps, the repay and a Jito tip. That transaction is simulated on mainnet. If the round trip comes back short, the repay fails and everything reverts, so a losing trade costs nothing. Live trading is switched off for now: every trade is tested before it's sent.
+
+**Team members' X handles:** your own handle(s).
+
+**Any feedback on building with Coingecko API?**
+The category endpoints were the best part: one call gives a self-updating list of tokenized stocks. Two things would help bots like this. First, the pool trades endpoint stops at 300 trades, so trades-per-hour on busy pools is a lower bound. A count or a since-timestamp parameter would fix that. Second, on-chain pool prices are last-traded prices, not the current mid, so a quiet pool can look 50 bps off when the live gap is 4 bps. A mid or bid/ask field per pool would save every arbitrage builder from decoding pools themselves.
+
+**Anything Else?**
+Brand film (108 s, made in code with an original score): docs/film in the repo. Honest results: Jupiter has rejected every signal so far (31 checked), and each rejection fixed a real pricing bug (one-sided Meteora bins, 1% Token-2022 transfer fees). No profitable trade has been found yet. These pools sit within their fees of each other, and showing that safely is the point.
+
+**X caption** (fits the 280-character limit; attach `atomiq-demo-9x16.mp4`):
+
+> ATOMIQ, my entry for the @coingecko x @SuperteamEarn Long Tail hackathon.
+>
+> It finds price gaps in Solana's long tail with the CoinGecko API and tests each as a flash-loan trade that reverts if it would lose.
+>
+> Every gap is checked before a cent moves.
+>
+> github.com/Midas3007/ATOMIQ
+
+---
+
+## Background (longer versions of the answers above)
 
 ## Short description (about 100 words)
 
@@ -123,7 +154,8 @@ time. Showing that safely is the point of a scanner that verifies before it trad
 ## Before you click submit
 
 - [ ] Repo is public (GitHub → Settings → General → Danger Zone → Change visibility → Public).
-- [ ] Demo video uploaded (YouTube "Unlisted" works: anyone with the link can view) and link pasted above.
+- [ ] Demo video uploaded (YouTube "Unlisted" works: anyone with the link can view), under 3 minutes (it's 1:52).
+- [ ] X post up with the 9:16 cut, and its link in the Tweet Link field.
 - [ ] No keys in the repo. `.env` is gitignored, and `.env.example` has empty values.
 - [ ] README shows 2 to 4 screenshots (it has them in `docs/`).
 - [ ] Submitted before **15 Dec 2026, 23:59 UTC**.
