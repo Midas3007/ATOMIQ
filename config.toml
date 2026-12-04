@@ -119,3 +119,11 @@ simulate_before_send = true
 max_sends_per_hour = 60
 jump_bps = 30                    # one pool moving this much in one update = a big swap just hit it
 live_jsonl = "live.jsonl"
+# Auto gas top-up: tips and fees are paid in SOL but profits land in USDC, so when SOL drops
+# below topup_below_sol the bot swaps some of its USDC profit (via Jupiter) back up to
+# topup_to_sol. Only runs with live trading on; never touches borrowed funds.
+auto_topup = true
+topup_below_sol = 0.01
+topup_to_sol = 0.03
+topup_max_usd = 10
+topup_min_interval_secs = 3600   # at most one top-up an hour

@@ -385,6 +385,11 @@ async fn watch(cfg: Config, rpc: Rpc, feed: Feed, dashboard_addr: Option<String>
                 // quote inside the build is the check; the on-chain guard makes a loss revert.
                 if let (Some(t), Some(ex)) = (trader.as_mut(), executor.as_ref()) {
                     let sol_usd = reg.snapshot().usdc_rate(dex::WSOL, true).map(|r| r.0);
+                    if let Some(tu) = t.maybe_topup(&jup, &rpc, sol_usd).await {
+                        let line = serde_json::json!({"ts": chrono::Utc::now(), "topup": tu});
+                        dash.lock().unwrap().topup(line.clone(), &tu);
+                        let _ = append_line(&cfg.live.live_jsonl, &line.to_string());
+                    }
                     let r = t.attempt(ex, &rpc, &o, sol_usd, jump).await;
                     tracing::info!(token = %o.token, outcome = %r.outcome, quoted = ?r.quoted_profit_usd,
                         bundle = ?r.bundle_id, status = ?r.bundle_status, ms = r.latency_ms, error = ?r.error, "LIVE");

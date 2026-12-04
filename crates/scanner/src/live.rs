@@ -141,6 +141,29 @@ pub struct LiveTrader {
     keypair: Keypair,
     jito: Jito,
     sends: VecDeque<Instant>,
+    last_topup: Option<Instant>,
+}
+
+/// One auto gas top-up attempt (USDC profit -> SOL through Jupiter).
+#[derive(Debug, Clone, Serialize)]
+pub struct TopUp {
+    pub sol_before: f64,
+    /// skipped_no_usdc | sent | confirmed | failed | error
+    pub outcome: String,
+    pub usdc_in: f64,
+    pub sol_out_quoted: f64,
+    pub signature: Option<String>,
+    pub error: Option<String>,
+}
+
+/// USDC (raw, 6 decimals) to swap so SOL goes from `sol` back to `target`, with 1% headroom
+/// for price and fees, capped at `max_usd`. None when no top-up is due.
+pub fn topup_usdc_raw(sol: f64, below: f64, target: f64, sol_usd: f64, max_usd: f64) -> Option<u64> {
+    if sol >= below || target <= sol || sol_usd <= 0.0 {
+        return None;
+    }
+    let usd = ((target - sol) * sol_usd * 1.01).min(max_usd);
+    Some((usd * 1e6).round() as u64)
 }
 
 impl LiveTrader {
@@ -151,7 +174,111 @@ impl LiveTrader {
             keypair,
             jito: Jito::new(&cfg.live.jito_url)?,
             sends: VecDeque::new(),
+            last_topup: None,
         })
+    }
+
+    /// Auto gas top-up: if SOL is below `topup_below_sol`, swap USDC profit for SOL back up
+    /// to `topup_to_sol`. At most once per `topup_min_interval_secs`. None = nothing to do.
+    pub async fn maybe_topup(
+        &mut self,
+        jup: &crate::jupiter::Jupiter,
+        rpc: &Rpc,
+        sol_usd: Option<f64>,
+    ) -> Option<TopUp> {
+        let c = &self.cfg;
+        if !c.auto_topup
+            || self
+                .last_topup
+                .is_some_and(|t| t.elapsed() < Duration::from_secs(c.topup_min_interval_secs))
+        {
+            return None;
+        }
+        let wallet = self.wallet();
+        let sol = match rpc.get_account_full(&wallet.to_string()).await {
+            Ok(a) => a.map(|a| a.lamports).unwrap_or(0) as f64 / 1e9,
+            Err(e) => {
+                tracing::debug!(error = %format_args!("{e:#}"), "top-up balance check");
+                return None;
+            }
+        };
+        let amount = topup_usdc_raw(sol, c.topup_below_sol, c.topup_to_sol, sol_usd?, c.topup_max_usd)?;
+        self.last_topup = Some(Instant::now());
+        let mut t = TopUp {
+            sol_before: sol,
+            outcome: "error".into(),
+            usdc_in: amount as f64 / 1e6,
+            sol_out_quoted: 0.0,
+            signature: None,
+            error: None,
+        };
+        if let Err(e) = self.do_topup(jup, rpc, amount, &mut t).await {
+            t.error = Some(format!("{e:#}"));
+        }
+        tracing::warn!(sol_before = format!("{sol:.4}"), outcome = %t.outcome, usdc = t.usdc_in,
+            sol_out = format!("{:.4}", t.sol_out_quoted), sig = ?t.signature, error = ?t.error, "GAS TOP-UP");
+        Some(t)
+    }
+
+    async fn do_topup(&self, jup: &crate::jupiter::Jupiter, rpc: &Rpc, amount: u64, t: &mut TopUp) -> Result<()> {
+        let wallet = self.wallet();
+        let usdc = Pubkey::from_str(crate::dex::USDC)?;
+        let ata = crate::executor::ata(&wallet, &usdc, &TOKEN_PROGRAM);
+        let have = rpc.token_balance(&ata.to_string()).await?.unwrap_or(0);
+        if have < amount {
+            t.outcome = "skipped_no_usdc".into();
+            t.error = Some(format!("wallet holds {:.2} USDC, top-up needs {:.2}", have as f64 / 1e6, t.usdc_in));
+            return Ok(());
+        }
+        let q = jup.quote(crate::dex::USDC, crate::dex::WSOL, amount, 50, 64).await?;
+        t.sol_out_quoted = q.out_amount as f64 / 1e9;
+        // Jupiter builds the whole swap (wrapping and unwrapping SOL); we check and sign it.
+        let v = jup
+            .post(
+                "/swap",
+                &json!({
+                    "quoteResponse": q.raw,
+                    "userPublicKey": wallet.to_string(),
+                    "wrapAndUnwrapSol": true,
+                    "dynamicComputeUnitLimit": true,
+                }),
+            )
+            .await?;
+        let b64 = v["swapTransaction"].as_str().context("Jupiter /swap: no transaction")?;
+        let bytes = base64::engine::general_purpose::STANDARD.decode(b64)?;
+        let tx: VersionedTransaction = bincode::deserialize(&bytes)?;
+        // Only sign a transaction that our wallet pays for and is the sole signer of.
+        let keys = tx.message.static_account_keys();
+        if keys.first() != Some(&wallet) || tx.message.header().num_required_signatures != 1 {
+            bail!("Jupiter swap transaction has an unexpected fee payer or signers; not signing");
+        }
+        let tx = VersionedTransaction::try_new(tx.message, &[&self.keypair])
+            .map_err(|e| anyhow!("signing: {e}"))?;
+        let raw = base64::engine::general_purpose::STANDARD.encode(bincode::serialize(&tx)?);
+        let sig = rpc
+            .raw("sendTransaction", json!([raw, {"encoding": "base64", "maxRetries": 3}]))
+            .await?;
+        let sig = sig.as_str().context("sendTransaction: no signature")?.to_string();
+        t.signature = Some(sig.clone());
+        t.outcome = "sent".into();
+        for _ in 0..20 {
+            tokio::time::sleep(Duration::from_millis(1500)).await;
+            if let Ok(s) = rpc.raw("getSignatureStatuses", json!([[sig]])).await {
+                let st = &s["value"][0];
+                if !st.is_null() {
+                    if !st["err"].is_null() {
+                        t.outcome = "failed".into();
+                        t.error = Some(st["err"].to_string());
+                        return Ok(());
+                    }
+                    if st["confirmationStatus"].as_str().is_some_and(|c| c != "processed") {
+                        t.outcome = "confirmed".into();
+                        return Ok(());
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 
     pub fn wallet(&self) -> Pubkey {
@@ -326,7 +453,7 @@ pub async fn live_check(cfg: &Config, rpc: &Rpc, ex: &Executor<'_>, mint: Option
     };
     println!(
         "SOL balance        {sol:.4} SOL{}",
-        if sol < 0.01 { "  (needs a little SOL for fees and tips of landed bundles; 0.05 is plenty)" } else { "" }
+        if sol < 0.01 { "  (needs a little SOL for fees and tips of landed bundles; 0.03 is enough)" } else { "" }
     );
     let usdc = Pubkey::from_str(crate::dex::USDC)?;
     let ata = crate::executor::ata(&Pubkey::from_str(&wallet)?, &usdc, &TOKEN_PROGRAM);
@@ -345,6 +472,18 @@ pub async fn live_check(cfg: &Config, rpc: &Rpc, ex: &Executor<'_>, mint: Option
         cfg.live.tip_share * 100.0,
         cfg.live.max_sends_per_hour
     );
+    if cfg.live.auto_topup {
+        println!(
+            "gas top-up         on: below {} SOL, swap USDC profit back to {} SOL (max ${:.0}, once per {} min){}",
+            cfg.live.topup_below_sol,
+            cfg.live.topup_to_sol,
+            cfg.live.topup_max_usd,
+            cfg.live.topup_min_interval_secs / 60,
+            if sol < cfg.live.topup_below_sol && bal < 1.0 { "\n                   (needs USDC profit first: the first SOL comes from you)" } else { "" }
+        );
+    } else {
+        println!("gas top-up         off");
+    }
     if let Some(m) = mint {
         println!("\nguarded dry run on {m} ($100, min profit ${:.2}):", cfg.live.min_profit_usd);
         let r = ex
@@ -395,12 +534,25 @@ mod tests {
     }
 
     #[test]
+    fn topup_triggers_below_threshold_and_refills_to_target() {
+        // 0.012 SOL: above 0.01, nothing to do
+        assert_eq!(topup_usdc_raw(0.012, 0.01, 0.03, 200.0, 10.0), None);
+        // 0.008 SOL at $200: needs 0.022 SOL = $4.40, +1% = $4.444
+        assert_eq!(topup_usdc_raw(0.008, 0.01, 0.03, 200.0, 10.0), Some(4_444_000));
+        // empty wallet at a high SOL price: capped at $10
+        assert_eq!(topup_usdc_raw(0.0, 0.01, 0.03, 1_000.0, 10.0), Some(10_000_000));
+        // no price: never guess
+        assert_eq!(topup_usdc_raw(0.0, 0.01, 0.03, 0.0, 10.0), None);
+    }
+
+    #[test]
     fn hourly_send_cap_holds() {
         let mut t = LiveTrader {
             cfg: LiveConfig { max_sends_per_hour: 2, ..Default::default() },
             keypair: Keypair::new(),
             jito: Jito::new("http://127.0.0.1:1").unwrap(),
             sends: VecDeque::new(),
+            last_topup: None,
         };
         assert!(t.rate_ok());
         t.sends.push_back(Instant::now());

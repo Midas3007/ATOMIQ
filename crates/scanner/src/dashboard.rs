@@ -48,6 +48,9 @@ pub struct Feed {
     /// bundles Jito reports as landed on-chain
     pub live_landed: u64,
     pub live: VecDeque<Value>,
+    /// gas top-ups that confirmed, and the latest one (any outcome)
+    pub topups_ok: u64,
+    pub last_topup: Option<Value>,
 }
 
 impl Feed {
@@ -69,6 +72,10 @@ impl Feed {
         self.live_sent += r.bundle_id.is_some() as u64;
         self.live_landed += r.landed_slot.is_some() as u64;
         Self::push(&mut self.live, v);
+    }
+    pub fn topup(&mut self, v: Value, t: &crate::live::TopUp) {
+        self.topups_ok += (t.outcome == "confirmed") as u64;
+        self.last_topup = Some(v);
     }
     pub fn simulation(&mut self, v: Value, success: bool) {
         self.simulated_total += 1;
@@ -281,6 +288,8 @@ pub fn build_state(reg: &Registry, cfg: &Config, feed: &SharedFeed) -> Value {
             "live_attempts": f.live_attempts,
             "live_sent": f.live_sent,
             "live_landed": f.live_landed,
+            "topups_ok": f.topups_ok,
+            "last_topup": f.last_topup,
             "evaluations": f.evaluations,
             "route_checks": f.route_checks,
             "above_threshold": f.above_threshold,

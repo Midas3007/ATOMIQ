@@ -217,6 +217,11 @@ transaction simulated on mainnet came back short, so the repay failed and everyt
      file named by `ATOMIQ_KEYPAIR` and must match `execution.wallet`; it is never in the repo.
    * **Pre-flight:** `longtail live-check [mint]` checks the keypair, balances, Jito and settings, then runs a
      guarded dry run. It signs and sends nothing.
+   * **Auto gas top-up.** Tips and fees are paid in SOL, but profits land in USDC. When SOL falls below 0.01, the bot
+     swaps some of its USDC profit through Jupiter to bring SOL back to 0.03. It spends at most $10 per top-up and
+     tops up at most once an hour, and it never touches borrowed funds. Before signing, it checks that Jupiter's
+     transaction is paid and signed by the bot wallet alone. Dry run on mainnet state: $4.44 USDC → +0.0779 SOL,
+     simulation passed. The first SOL still comes from you.
    * Every attempt is logged to `live.jsonl`, and the dashboard's funnel counts bundles sent and landed.
 
    Honest limits: Jupiter's free-tier rate limit puts each attempt at about 4–5 s, far slower than

@@ -48,6 +48,17 @@ pub struct LiveConfig {
     /// just went through): its token jumps the verification queue.
     pub jump_bps: f64,
     pub live_jsonl: String,
+    /// Keep the wallet's SOL topped up from its USDC profits (tips and fees are paid in SOL,
+    /// profits land in USDC). Only spends USDC already in the wallet, never borrowed funds.
+    pub auto_topup: bool,
+    /// Top up when SOL falls below this...
+    pub topup_below_sol: f64,
+    /// ...back to this.
+    pub topup_to_sol: f64,
+    /// Most USDC one top-up may spend.
+    pub topup_max_usd: f64,
+    /// At most one top-up per this many seconds.
+    pub topup_min_interval_secs: u64,
 }
 impl Default for LiveConfig {
     fn default() -> Self {
@@ -63,6 +74,11 @@ impl Default for LiveConfig {
             max_sends_per_hour: 60,
             jump_bps: 30.0,
             live_jsonl: "live.jsonl".into(),
+            auto_topup: true,
+            topup_below_sol: 0.01,
+            topup_to_sol: 0.03,
+            topup_max_usd: 10.0,
+            topup_min_interval_secs: 3600,
         }
     }
 }
