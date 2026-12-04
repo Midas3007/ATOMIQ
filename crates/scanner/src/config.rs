@@ -66,6 +66,10 @@ pub struct ExecutionConfig {
     /// materially (> max(10 bps, 25%) above the rejected one): stops re-alerting on a
     /// mispricing that real quotes already showed isn't executable.
     pub reject_cooldown_secs: u64,
+    /// After Jupiter rejects the same buy->sell pool pair twice in a row, mute that pair this
+    /// long even if its edge keeps growing: a gap that widens while every real quote says no is
+    /// a frozen pool drifting away from the market, not a bigger opportunity.
+    pub repeat_reject_mute_secs: u64,
     /// Kamino main-market USDC reserve (flash-loan source).
     pub kamino_usdc_reserve: String,
     /// Bot wallet public key. If it holds < 0.01 SOL, simulations run as a funded
@@ -97,6 +101,7 @@ impl Default for ExecutionConfig {
             verified_jsonl: "verified.jsonl".into(),
             verify_cooldown_secs: 60,
             reject_cooldown_secs: 900,
+            repeat_reject_mute_secs: 21_600,
             kamino_usdc_reserve: "D6q6wuQSrifJKZYpR1M8R4YawnLDtDsMmWM1NbBmgJ59".into(),
             wallet: None,
             sim_payer: None,

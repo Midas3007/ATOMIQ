@@ -94,6 +94,7 @@ max_trade_usd = 25000
 verified_jsonl = "verified.jsonl"
 verify_cooldown_secs = 60
 reject_cooldown_secs = 900       # after a Jupiter rejection, hold that token's signals unless the edge grows > max(10 bps, 25%)
+repeat_reject_mute_secs = 21600  # two rejections in a row on the same pool pair: mute that pair for 6 h, even if the edge grows
 kamino_usdc_reserve = "D6q6wuQSrifJKZYpR1M8R4YawnLDtDsMmWM1NbBmgJ59"  # main market USDC
 wallet = "BZGiCXfLFy7RM2qfd8E53gW7Pnns81g1YDmhVaRU8qGg"   # bot wallet (public key only)
 compute_unit_limit = 1400000

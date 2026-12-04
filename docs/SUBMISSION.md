@@ -35,11 +35,11 @@ ATOMIQ reads pool accounts straight from Solana mainnet and decodes them itself:
 The category endpoints were the best part: one call gives a self-updating list of tokenized stocks. Two things would help bots like this. First, the pool trades endpoint stops at 300 trades, so trades-per-hour on busy pools is a lower bound. A count or a since-timestamp parameter would fix that. Second, on-chain pool prices are last-traded prices, not the current mid, so a quiet pool can look 50 bps off when the live gap is 4 bps. A mid or bid/ask field per pool would save every arbitrage builder from decoding pools themselves.
 
 **Anything Else?**
-Brand film (108 s, made in code with an original score): docs/film in the repo. Honest results: Jupiter has rejected every signal so far (31 checked), and each rejection fixed a real pricing bug (one-sided Meteora bins, 1% Token-2022 transfer fees). No profitable trade has been found yet. These pools sit within their fees of each other, and showing that safely is the point.
+Brand film (108 s, made in code with an original score): docs/film in the repo. Honest results: Jupiter has rejected every signal so far (54 checked), and the rejections exposed real pricing bugs that are now fixed: one-sided Meteora bins, 1% Token-2022 transfer fees, and a pool whose price froze after it stopped trading. No profitable trade has been found yet. These pools sit within their fees of each other, and showing that safely is the point.
 
-**X caption** (fits the 280-character limit; attach `atomiq-demo-4x5.mp4`, the cut made for feeds):
+**X caption** (fits the 280-character limit; attach `atomiq-demo-4x5.mp4`, the cut made for feeds). Daily build-in-public posts with images are in `docs/social/POSTS.md`:
 
-> ATOMIQ, my entry for the @coingecko x @SuperteamEarn Long Tail hackathon.
+> ATOMIQ, my entry for the @coingecko_api x @superteam Long Tail hackathon.
 >
 > It finds price gaps in Solana's long tail with the CoinGecko API and tests each as a flash-loan trade that reverts if it would lose.
 >
@@ -113,7 +113,7 @@ GeckoTerminal attribution appears under every table that shows their data.
 ## Results (honest)
 
 - The universe holds 43 tokens (31 tokenized stocks) across about 165 pools, and every pool has a live price.
-- **Jupiter checked 30 signals and rejected all 30.** Two kinds of rejection led to real fixes:
+- **Jupiter checked 54 signals and rejected all 54.** The rejections led to real fixes (the third is the overnight run below):
   - **One-sided Meteora bins.** JUP showed +100 to +177 bps that Jupiter priced at a loss. ATOMIQ now builds
     the real bid and ask from the bin arrays. Signals dropped from 19 to 0, and the JUP pool's gap to CoinGecko
     went from +111 to +15 bps.
@@ -122,6 +122,10 @@ GeckoTerminal attribution appears under every table that shows their data.
 - **Atomic safety on mainnet state:** a 100 USDC round trip through USDG was simulated as a full transaction
   (8 to 9 instructions, about 900 bytes, about 130k compute units). It came back $0.026 short, so the flash-loan repay failed
   with "insufficient funds" and the whole transaction reverted.
+- **Overnight run (4 Dec, 5 hours, 342,472 route checks):** one JTO route was flagged 23 times as its gap grew to
+  3.5% after costs. Jupiter rejected all 23 (each about −$0.70 per $100): the sell pool had stopped trading and its
+  price had frozen. ATOMIQ now skips pools with no trades in the last hour (CoinGecko's `transactions.h1`) and
+  mutes a pool pair after two rejections in a row, even if its edge keeps growing.
 - **Cross-issuer:** about 23 xStock/Ondo pairs are tracked per share. For example, MCDx traded 70 to 120 bps rich
   to Ondo's version (MCDon) on both the live and CoinGecko measures during the day.
 

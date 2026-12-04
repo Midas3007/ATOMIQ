@@ -357,6 +357,8 @@ async fn watch(cfg: Config, rpc: Rpc, feed: Feed, dashboard_addr: Option<String>
                 let best = v.best.as_ref().map(|b| b.profit_usd).unwrap_or(f64::NAN);
                 {
                     let mut d = dash.lock().unwrap();
+                    let route = dashboard::Feed::route_key(&o.buy.pool, &o.sell.pool);
+                    d.route_verdict(&route, !v.profitable && v.error.is_none());
                     if v.profitable || v.error.is_some() {
                         d.rejected.remove(&o.token_mint);
                     } else {
@@ -430,7 +432,9 @@ async fn watch(cfg: Config, rpc: Rpc, feed: Feed, dashboard_addr: Option<String>
                     opps.iter()
                         .filter(|o| o.actionable)
                         .filter(|o| {
-                            let held = d.suppress(&o.token_mint, o.net_bps, cfg.execution.reject_cooldown_secs);
+                            let route = dashboard::Feed::route_key(&o.buy.pool, &o.sell.pool);
+                            let held = d.route_muted(&route, cfg.execution.repeat_reject_mute_secs)
+                                || d.suppress(&o.token_mint, o.net_bps, cfg.execution.reject_cooldown_secs);
                             d.suppressed_total += held as u64;
                             !held
                         })

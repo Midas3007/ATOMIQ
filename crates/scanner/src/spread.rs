@@ -159,6 +159,10 @@ pub fn evaluate(
     for (mint, pools) in by_token {
         let quotes: Vec<Quote> = pools
             .iter()
+            // A pool with no trades in the last hour (CoinGecko's transactions.h1, refreshed every
+            // few minutes) can hold a frozen price the market has moved away from: its on-chain
+            // quote looks like an edge nobody can fill. Route only through pools that trade.
+            .filter(|p| source != Source::Live || p.info.tx_h1 != Some(0))
             .filter_map(|p| price_leg(snap, p, source))
             .collect();
         if quotes.len() < 2 {

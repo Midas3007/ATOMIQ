@@ -30,6 +30,8 @@ pub struct Feed {
     /// token mint -> (when Jupiter rejected it, signal net bps at that time)
     pub rejected: std::collections::HashMap<String, (DateTime<Utc>, f64)>,
     pub suppressed_total: u64,
+    /// "buy_pool>sell_pool" -> (consecutive Jupiter rejections, when the last one happened)
+    pub route_rejections: std::collections::HashMap<String, (u32, DateTime<Utc>)>,
     /// spread evaluations run (one per pool-state update batch)
     pub evaluations: u64,
     /// best route per token, summed over evaluations
@@ -86,6 +88,34 @@ impl Feed {
             self.simulation(x.clone(), ok);
         }
         (v.len(), s.len())
+    }
+
+    pub fn route_key(buy_pool: &str, sell_pool: &str) -> String {
+        format!("{buy_pool}>{sell_pool}")
+    }
+
+    /// Record a Jupiter verdict for a route: rejections count up, anything else resets.
+    pub fn route_verdict(&mut self, route: &str, rejected: bool) {
+        if rejected {
+            let e = self.route_rejections.entry(route.to_string()).or_insert((0, Utc::now()));
+            e.0 += 1;
+            e.1 = Utc::now();
+        } else {
+            self.route_rejections.remove(route);
+        }
+    }
+
+    /// True if this exact pool pair was rejected by Jupiter at least twice in a row within
+    /// `mute_secs`, whatever its edge now.
+    pub fn route_muted(&mut self, route: &str, mute_secs: u64) -> bool {
+        match self.route_rejections.get(route).copied() {
+            Some((n, at)) if (Utc::now() - at).num_seconds() <= mute_secs as i64 => n >= 2,
+            Some(_) => {
+                self.route_rejections.remove(route);
+                false
+            }
+            None => false,
+        }
     }
 
     /// True if Jupiter rejected this token within `cooldown_secs` and the edge hasn't
@@ -364,6 +394,20 @@ mod tests {
         f.rejected.insert("B".into(), (Utc::now(), 200.0));
         assert!(f.suppress("B", 240.0, 900));
         assert!(!f.suppress("B", 251.0, 900));
+    }
+
+    #[test]
+    fn a_pool_pair_rejected_twice_stays_muted_even_if_the_edge_grows() {
+        let mut f = Feed::default();
+        let r = Feed::route_key("buy", "sell");
+        assert!(!f.route_muted(&r, 21_600));
+        f.route_verdict(&r, true);
+        assert!(!f.route_muted(&r, 21_600)); // one rejection: the edge-growth rule still applies
+        f.route_verdict(&r, true);
+        assert!(f.route_muted(&r, 21_600)); // two in a row: muted
+        assert!(!f.route_muted(&Feed::route_key("buy", "other"), 21_600)); // other routes unaffected
+        f.route_verdict(&r, false); // a profitable (or failed) check resets it
+        assert!(!f.route_muted(&r, 21_600));
         // cooldown over: forgotten
         f.rejected.insert(
             "O".into(),

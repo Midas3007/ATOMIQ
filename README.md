@@ -221,6 +221,11 @@ real size. Stablecoin round trips cost about 0.5 bps, so the flash-loan fee and 
   transfer (ANTHRP was 5% two epochs earlier), and tKalshi and tOpenAI charge 0.2%. Before this, ANTHRP showed a +180 bps
   "edge" that Jupiter priced at −2.1%, almost exactly two 1% transfers. The universe table flags transfer
   fees, transfer hooks, permanent delegates and scaled-UI multipliers for every token.
+* **Frozen pools.** A pool that stops trading keeps its last price while the market moves, so its on-chain quote can
+  look like a large edge nobody can fill. In a 5-hour run on 4 Dec, one JTO route was flagged 23 times as its gap grew
+  to 3.5%, and Jupiter rejected every one (about −$0.70 per $100). Pools with no trades in the last hour (CoinGecko's
+  `transactions.h1`, refreshed every 5 minutes) are now left out of routing. A pool pair that Jupiter rejects twice in
+  a row is muted for 6 hours (`repeat_reject_mute_secs`), even if its edge keeps growing.
 * xStocks are Token-2022 tokens. Pool-vs-pool comparisons in raw units are unaffected by the
   scaled-UI-amount multiplier. Any USD-reference check must apply it.
 * xStocks are not available to US persons. Check eligibility before trading live.
