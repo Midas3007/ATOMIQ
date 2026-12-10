@@ -31,11 +31,22 @@ stock_closed_min_net_bps = 60   # US market closed: pools drift on stale info
 fx_min_net_bps = 4              # stables: tiny but frequent edges, low inventory risk
 alt_min_net_bps = 25
 longtail_min_net_bps = 80       # trending/new tokens: scams, transfer taxes, thin books
+min_profit_usd = 0.50           # est. profit must cover priority fee + Jito tip
+max_trade_usd = 25000
 
-# ---- Tokenized equities (hackathon theme) ----
+# ---- Tokenized equities & ETFs (hackathon theme) ----
+# Pulled from CoinGecko categories: every Solana token in them, ranked by 24h volume.
+# xStocks (Backed) ~108 on Solana, Ondo Global Markets ~465, pre-IPO tokens ~14.
 [[universe]]
 class = "stock"
-symbols = ["NVDAx", "TSLAx", "AAPLx", "SPYx", "QQQx", "MSTRx", "COINx", "GOOGLx", "METAx", "AMZNx", "HOODx", "CRCLx"]
+categories = ["xstocks-ecosystem", "tokenized-pre-ipo-stocks"]
+# Prices only (cross-issuer view): Ondo's volume is mostly on other chains and its Solana pools are tiny.
+reference_categories = ["ondo-tokenized-assets"]
+top_n = 60
+min_coin_volume_usd = 50000
+# Used only without an API key (categories need one). Resolved by on-chain pool search,
+# canonical mint = highest 24h volume, so copycats are ignored.
+fallback_symbols = ["NVDAx", "TSLAx", "SPYx", "AAPLx", "CRCLx", "METAx", "GOOGLx", "MSTRx", "COINx", "HOODx", "QQQx", "AMZNx", "GLDx"]
 
 # ---- FX / stablecoins: same-asset pools across venues + cross-quote triangles ----
 [[universe]]
@@ -59,3 +70,60 @@ max_tokens = 8
 [output]
 opportunities_jsonl = "opportunities.jsonl"
 dedupe_secs = 30
+
+# ---- Venues we don't decode (Meteora DAMM, JupLend AMM, ZeroFi, Hadron, ...) ----
+# Priced from a buy and a sell Jupiter quote pinned to the pool; shares the verifier's
+# Jupiter rate limit, so each round of N pools takes about 2N seconds on a free key.
+[venue_quotes]
+enabled = true
+interval_secs = 60
+probe_usd = 500
+
+# ---- Quote verification / execution ----
+[execution]
+jupiter_base = "https://api.jup.ag/swap/v1"
+jupiter_key_env = "JUPITER_API_KEY"   # optional locally; in the cloud env the key is injected
+jupiter_min_gap_ms = 1100             # free key ~1 req/s
+slippage_bps = 30
+leg2_haircut_bps = 2.0               # leg 2 sells 99.98% of leg 1 output (oracle AMMs reprice per slot)
+max_accounts_per_leg = 24             # both legs + Kamino + tip must fit one transaction
+flash_fee_bps = 0.1                   # Kamino USDC reserve flash fee, read on-chain 2026-12-03 (0.001%)
+tx_cost_usd = 0.05                    # base + priority fee + Jito tip
+ladder_usd = [100, 500, 2000, 10000]
+max_trade_usd = 25000
+verified_jsonl = "verified.jsonl"
+verify_cooldown_secs = 60
+reject_cooldown_secs = 900       # after a Jupiter rejection, hold that token's signals unless the edge grows > max(10 bps, 25%)
+repeat_reject_mute_secs = 21600  # two rejections in a row on the same pool pair: mute that pair for 6 h, even if the edge grows
+kamino_usdc_reserve = "D6q6wuQSrifJKZYpR1M8R4YawnLDtDsMmWM1NbBmgJ59"  # main market USDC
+wallet = "BZGiCXfLFy7RM2qfd8E53gW7Pnns81g1YDmhVaRU8qGg"   # bot wallet (public key only)
+compute_unit_limit = 1400000
+compute_unit_price_micro_lamports = 10000
+tip_lamports = 10000                  # Jito tip, paid only if the bundle lands
+simulate_verified = true
+simulated_jsonl = "simulated.jsonl"
+
+[live]
+# Back-running as Jito bundles. Sending needs ALL of: enabled = true, `watch --live`, and
+# the env var below pointing at the bot wallet's keypair file. Every bundle carries an
+# on-chain profit guard, so it can only land if it nets at least min_profit_usd after the
+# tip; a bundle that fails is dropped by Jito and costs nothing.
+enabled = false
+keypair_env = "ATOMIQ_KEYPAIR"
+jito_url = "https://mainnet.block-engine.jito.wtf/api/v1"
+max_trade_usd = 500
+min_profit_usd = 0.10
+tip_share = 0.5                  # half the quoted profit goes to the Jito tip
+max_tip_lamports = 5000000       # 0.005 SOL
+simulate_before_send = true
+max_sends_per_hour = 60
+jump_bps = 30                    # one pool moving this much in one update = a big swap just hit it
+live_jsonl = "live.jsonl"
+# Auto gas top-up: tips and fees are paid in SOL but profits land in USDC, so when SOL drops
+# below topup_below_sol the bot swaps some of its USDC profit (via Jupiter) back up to
+# topup_to_sol. Only runs with live trading on; never touches borrowed funds.
+auto_topup = true
+topup_below_sol = 0.01
+topup_to_sol = 0.03
+topup_max_usd = 10
+topup_min_interval_secs = 3600   # at most one top-up an hour

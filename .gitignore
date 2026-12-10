@@ -2,3 +2,6 @@
 .env
 *.jsonl
 config.local.toml
+atomiq-demo.mp4
+atomiq-film-*.mp4
+atomiq-demo-*.mp4

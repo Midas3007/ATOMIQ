@@ -1,0 +1,637 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>ATOMIQ film</title>
+<style>
+  html, body { margin: 0; background: #000; }
+  canvas { display: block; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+// ATOMIQ film. One deterministic draw(t): no wall clock, seeded randomness only.
+// ?aspect=wide (1920x1080) | tall (1080x1920). ?logo=mark|wordmark renders the logo alone.
+// Figures shown are from live runs on 3 Dec 2026 (see docs/film/README.md).
+
+const Q = new URLSearchParams(location.search);
+const TALL = Q.get('aspect') === 'tall';
+const SIZE = (Q.get('size') || '').split('x').map(Number);   // logo exports: ?size=1024x1024
+const W = SIZE[0] || (TALL ? 1080 : 1920), H = SIZE[1] || (TALL ? 1920 : 1080);
+const DUR = 108;
+const cv = document.getElementById('c');
+cv.width = W; cv.height = H;
+const ctx = cv.getContext('2d');
+
+const C = {
+  bg: '#060a14', gold: '#D4AF37', gold2: '#F3D77A', text: '#F4F4F0', grey: '#8C8C88',
+  red: '#ff7a7a', purple: '#9945FF', green: '#14F195', teal: '#43B4CA',
+};
+const F = { disp: '"Inter Display", Inter, sans-serif', ui: 'Inter, sans-serif', mono: '"JetBrains Mono", monospace' };
+
+// ---------- math ----------
+const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+const lerp = (a, b, u) => a + (b - a) * u;
+const ss = (x) => { x = clamp(x); return x * x * x * (x * (x * 6 - 15) + 10); };   // smootherstep
+const seg = (t, a, b) => ss((t - a) / (b - a));
+const back = (x, k = 1.25) => { x = clamp(x); const c3 = k + 1; return 1 + c3 * Math.pow(x - 1, 3) + k * Math.pow(x - 1, 2); };
+const segB = (t, a, b, k) => back((t - a) / (b - a), k);
+function rng(seed) { return () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let r = Math.imul(seed ^ seed >>> 15, 1 | seed); r = r + Math.imul(r ^ r >>> 7, 61 | r) ^ r; return ((r ^ r >>> 14) >>> 0) / 4294967296; }; }
+const TAU = Math.PI * 2;
+
+// ---------- layout (laid out separately for each aspect) ----------
+// six NVDAx venues, as listed by CoinGecko's on-chain API on 3 Dec 2026
+const VENUES = ['BYREAL', 'ORCA', 'RAYDIUM', 'RAYDIUM', 'METEORA', 'ORCA'];
+const LEVELS = [0.56, 0.60, 0.53, 0.58, 0.51, 0.62];   // illustrative: prices drift apart
+const big = (i) => TALL
+  ? { x: ((i % 3) - 1) * 270, y: (Math.floor(i / 3) - 0.5) * 380, w: 160, h: 260 }
+  : { x: (i - 2.5) * 200, y: 0, w: 124, h: 220 };
+const GRID = TALL ? { cols: 12, rows: 14, sx: 64, sy: 88, w: 26, h: 42, nvRow: 6, nvCol: 3 }
+                  : { cols: 24, rows: 7, sx: 58, sy: 78, w: 24, h: 40, nvRow: 3, nvCol: 9 };
+const NPOOLS = GRID.cols * GRID.rows;                    // 168, the live universe size
+function cell(k) {
+  const c = k % GRID.cols, r = Math.floor(k / GRID.cols);
+  return { x: (c - (GRID.cols - 1) / 2) * GRID.sx, y: (r - (GRID.rows - 1) / 2) * GRID.sy, w: GRID.w, h: GRID.h };
+}
+const nvCell = (i) => GRID.nvRow * GRID.cols + GRID.nvCol + i;
+const R0 = rng(7);
+const MINI = Array.from({ length: NPOOLS }, (_, k) => ({ level: 0.42 + R0() * 0.3, phase: R0() * TAU }));
+MINI.forEach((m, k) => { m.d = 0; });
+{ const o = cell(nvCell(2.5 | 0)); MINI.forEach((m, k) => { const c = cell(k); m.d = Math.hypot(c.x - o.x, c.y - o.y); }); }
+const DMAX = Math.max(...MINI.map(m => m.d));
+
+const DIVE = 1;                                          // dive into NVDAx venue 1 (Orca)
+const PAIR = TALL ? [{ x: -240, y: 0, w: 180, h: 340 }, { x: 240, y: 0, w: 180, h: 340 }]
+                  : [{ x: -250, y: 0, w: 200, h: 330 }, { x: 250, y: 0, w: 200, h: 330 }];
+const BPS = 26;                                          // world px per bp in the gap scene (illustrative scale)
+const GAP_BPS = 1.6, COST_BPS = 2.8;                     // USDG, 3 Dec 2026 21:35 UTC: gross +1.6, costs 2.8, net -1.2
+
+const GATE = TALL ? { x: 0, y: 1050, len: 380 } : { x: 950, y: -40, len: 380 };
+const DIR = TALL ? { x: 0, y: 1 } : { x: 1, y: 0 };
+const SRC = TALL ? { x: 0, y: 250 } : { x: 0, y: -40 };
+const NSIG = 30;
+const RING = 155;
+const sigSpawn = (i) => 58 + i * 0.32;
+const SIG_TRAVEL = 1.7;
+function pile(i) {                                       // where rejected signals settle, past the gate
+  const c = i % 6, r = Math.floor(i / 6);
+  return TALL ? { x: (c - 2.5) * 46, y: GATE.y + 120 + r * 34 } : { x: GATE.x + 110 + r * 40, y: GATE.y + (c - 2.5) * 40 };
+}
+
+// ---------- camera ----------
+const REG = TALL ? { x: 540, y: 790, w: 840, h: 1180 } : { x: 960, y: 420, w: 1720, h: 680 };   // shapes live here; text lives below
+function fit(b, pad = 1) {
+  const z = Math.min(REG.w / (b.w * pad), REG.h / (b.h * pad));
+  return { x: b.x - (REG.x - W / 2) / z, y: b.y - (REG.y - H / 2) / z, z };
+}
+const bigBox = TALL ? { x: 0, y: 30, w: 760, h: 920 } : { x: 0, y: 30, w: 1300, h: 340 };
+const gridBox = { x: 0, y: 0, w: GRID.cols * GRID.sx + 40, h: GRID.rows * GRID.sy + 40 };
+const diveC = cell(nvCell(DIVE));
+const diveBox = { x: diveC.x, y: diveC.y + diveC.h * 0.08, w: diveC.w * 1.25, h: diveC.h * 1.12 };
+const pairBox = TALL ? { x: 0, y: -20, w: 720, h: 600 } : { x: 0, y: 0, w: 1060, h: 520 };
+const gateBox = TALL ? { x: 0, y: 760, w: 640, h: 900 } : { x: 560, y: -40, w: 1240, h: 540 };
+const ringBox = { x: GATE.x, y: GATE.y, w: RING * 3.1, h: RING * 2.9 };
+let WORD = null;                                         // wordmark geometry, measured once fonts load
+const CAM = () => [
+  [0, fit(bigBox)], [17.5, fit(bigBox, 0.97)],
+  [18.5, fit(bigBox, 0.97)], [21.5, fit(gridBox)], [28.5, fit(gridBox, 0.97)],
+  [29, fit(gridBox, 0.97)], [32.8, fit(diveBox)], [42.6, fit(diveBox, 0.97)],
+  [43, fit(diveBox, 0.97)], [46.6, fit(pairBox)], [56.6, fit(pairBox, 0.98)],
+  [57, fit(pairBox, 0.98)], [59.6, fit(gateBox)], [70.6, fit(gateBox, 0.98)],
+  [71, fit(gateBox, 0.98)], [73.2, fit(ringBox)], [90.2, fit(ringBox, 0.98)],
+  [90.6, fit(ringBox, 0.98)], [94.6, fit(WORD.box, TALL ? 1.08 : 1.25)], [DUR, fit(WORD.box, TALL ? 1.12 : 1.3)],
+];
+function camera(t) {
+  const K = CAM();
+  let i = 0; while (i < K.length - 2 && t > K[i + 1][0]) i++;
+  const [t0, a] = K[i], [t1, b] = K[i + 1];
+  const e = seg(t, t0, t1);
+  const lz = lerp(Math.log(a.z), Math.log(b.z), e), z = Math.exp(lz);
+  // keep zooms feeling like one move: centre follows 1/z, not time
+  const w = Math.abs(a.z - b.z) < 1e-6 ? e : (1 / z - 1 / a.z) / (1 / b.z - 1 / a.z);
+  return { x: lerp(a.x, b.x, w), y: lerp(a.y, b.y, w), z };
+}
+let cam = { x: 0, y: 0, z: 1 };
+const world = () => ctx.setTransform(cam.z, 0, 0, cam.z, W / 2 - cam.x * cam.z, H / 2 - cam.y * cam.z);
+const screen = () => ctx.setTransform(1, 0, 0, 1, 0, 0);
+const px = (n) => n / cam.z;                              // screen pixels -> world units
+
+// ---------- drawing pieces ----------
+function vesselPath(v) {
+  const r = v.w / 2, top = v.y - v.h / 2, bot = v.y + v.h / 2;
+  ctx.beginPath();
+  ctx.moveTo(v.x - r - px(5), top);
+  ctx.lineTo(v.x - r, top);
+  ctx.lineTo(v.x - r, bot - r);
+  ctx.arc(v.x, bot - r, r, Math.PI, 0, true);
+  ctx.lineTo(v.x + r, top);
+  ctx.lineTo(v.x + r + px(5), top);
+}
+function innerClip(v) {
+  const r = v.w / 2, top = v.y - v.h / 2, bot = v.y + v.h / 2;
+  ctx.beginPath();
+  ctx.moveTo(v.x - r, top); ctx.lineTo(v.x - r, bot - r);
+  ctx.arc(v.x, bot - r, r, Math.PI, 0, true);
+  ctx.lineTo(v.x + r, top); ctx.closePath();
+}
+function vessel(v, o) {
+  // o: { level 0..1 of height, fill 0..1 (liquid alpha), draw 0..1 (outline reveal), glow, alpha, t, phase, bright }
+  const a = o.alpha ?? 1; if (a <= 0.003) return;
+  const sw = v.w * cam.z;                                 // on-screen width
+  ctx.save(); ctx.globalAlpha = a;
+  if ((o.fill ?? 1) > 0.003 && o.level > 0) {
+    ctx.save(); innerClip(v); ctx.clip();
+    const bot = v.y + v.h / 2, ly = bot - o.level * v.h;
+    const g = ctx.createLinearGradient(0, bot, 0, ly);
+    g.addColorStop(0, C.purple); g.addColorStop(0.55, C.teal); g.addColorStop(1, C.green);
+    ctx.globalAlpha = a * 0.62 * (o.fill ?? 1); ctx.fillStyle = g;
+    ctx.beginPath();
+    const amp = Math.min(px(3), v.h * 0.012), N = 24;
+    ctx.moveTo(v.x - v.w, bot + 2);
+    for (let k = 0; k <= N; k++) {
+      const xx = v.x - v.w / 2 + (k / N) * v.w;
+      ctx.lineTo(xx, ly + amp * Math.sin((o.t ?? 0) * 1.3 + (o.phase ?? 0) + k * 0.7));
+    }
+    ctx.lineTo(v.x + v.w, bot + 2); ctx.closePath(); ctx.fill();
+    // surface highlight
+    ctx.globalAlpha = a * 0.55 * (o.fill ?? 1); ctx.strokeStyle = '#b9ffe4'; ctx.lineWidth = px(1.2);
+    ctx.beginPath(); ctx.moveTo(v.x - v.w / 2, ly); ctx.lineTo(v.x + v.w / 2, ly); ctx.stroke();
+    ctx.restore();
+  }
+  vesselPath(v);
+  ctx.strokeStyle = o.bright ? C.gold2 : C.gold;
+  ctx.lineWidth = px(sw > 60 ? 2 : 1.3);
+  ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+  if (o.glow && sw > 50) { ctx.shadowColor = 'rgba(212,175,55,0.55)'; ctx.shadowBlur = 14 * o.glow; }
+  const d = o.draw ?? 1;
+  if (d < 1) { const L = (v.h * 2 + v.w * 1.6); ctx.setLineDash([L * d, L]); }
+  ctx.stroke();
+  ctx.restore();
+}
+function glowDot(x, y, r, color, a = 1, halo = 6) {
+  ctx.save(); ctx.globalAlpha = a;
+  const g = ctx.createRadialGradient(x, y, 0, x, y, r * halo);
+  g.addColorStop(0, color); g.addColorStop(0.18, color + 'aa'); g.addColorStop(1, color + '00');
+  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, r * halo, 0, TAU); ctx.fill();
+  ctx.fillStyle = '#fffbe8'; ctx.beginPath(); ctx.arc(x, y, r * 0.55, 0, TAU); ctx.fill();
+  ctx.restore();
+}
+function monoLabel(s, x, y, size, color, align = 'center', a = 1, spacing = 0.18) {
+  if (a <= 0.003) return;
+  ctx.save(); ctx.globalAlpha = a; ctx.fillStyle = color;
+  ctx.font = `500 ${px(size)}px ${F.mono}`; ctx.letterSpacing = `${px(size * spacing)}px`;
+  ctx.textAlign = align; ctx.textBaseline = 'middle'; ctx.fillText(s, x, y); ctx.restore();
+}
+
+// ---------- logo (built from its own geometry) ----------
+// Mark: three elliptical orbits (ry = 0.36 rx) at 0, 60 and 120 degrees around a gold nucleus,
+// one electron per orbit. In the wordmark the mark is the O of ATOMIQ.
+const ORB_RY = 0.36;
+function orbitPoint(cx, cy, R, rot, ang, sy = ORB_RY) {
+  const ex = R * Math.cos(ang), ey = R * sy * Math.sin(ang);
+  return { x: cx + ex * Math.cos(rot) - ey * Math.sin(rot), y: cy + ex * Math.sin(rot) + ey * Math.cos(rot) };
+}
+function nucleus(cx, cy, r, a = 1) {
+  if (a <= 0.003 || r <= 0) return;
+  ctx.save(); ctx.globalAlpha = a;
+  const halo = ctx.createRadialGradient(cx, cy, 0, cx, cy, r * 3.2);
+  halo.addColorStop(0, 'rgba(243,215,122,0.35)'); halo.addColorStop(1, 'rgba(243,215,122,0)');
+  ctx.fillStyle = halo; ctx.beginPath(); ctx.arc(cx, cy, r * 3.2, 0, TAU); ctx.fill();
+  const g = ctx.createRadialGradient(cx - r * 0.35, cy - r * 0.4, r * 0.1, cx, cy, r);
+  g.addColorStop(0, '#fff6cf'); g.addColorStop(0.35, C.gold2); g.addColorStop(0.8, C.gold); g.addColorStop(1, '#8a6d1c');
+  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(cx, cy, r, 0, TAU); ctx.fill();
+  ctx.restore();
+}
+// m: { k: 0..1 how far the face-on ring has become an atom, spin (radians), a }
+function atom(cx, cy, R, m) {
+  const k = m.k ?? 1, a = m.a ?? 1;
+  const sy = lerp(1, ORB_RY, ss(k));
+  const rots = [0, lerp(0, Math.PI / 3, back(k, 0.9)), lerp(0, 2 * Math.PI / 3, back(k, 0.9))];
+  ctx.save(); ctx.globalAlpha = a; ctx.lineWidth = m.lw ?? px(2.2); ctx.strokeStyle = C.gold;
+  ctx.shadowColor = 'rgba(212,175,55,0.5)'; ctx.shadowBlur = m.blur ?? 10;
+  rots.forEach((rot, i) => {
+    ctx.globalAlpha = a * (i === 0 ? 1 : clamp(k * 3));
+    ctx.beginPath(); ctx.ellipse(cx, cy, R, R * sy, rot, 0, TAU); ctx.stroke();
+  });
+  ctx.restore();
+  nucleus(cx, cy, R * 0.15 * ss(clamp(k * 1.4)), a);
+  const er = m.er ?? R * 0.055;
+  rots.forEach((rot, i) => {
+    if (i > 0 && k < 0.2) return;
+    const p = orbitPoint(cx, cy, R, rot, (m.spin ?? 0) + i * TAU / 3 + 0.6, sy);
+    glowDot(p.x, p.y, er, C.gold2, a * (i === 0 ? 1 : clamp((k - 0.2) * 3)), 4);
+  });
+}
+function measureWord() {
+  // wordmark: AT + [mark] + MIQ, Inter Display SemiBold, the mark sized to the letters
+  const R = RING, fs = R * 2.05;                          // font size so cap height ~ 0.74 * mark width
+  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.font = `600 ${fs}px ${F.disp}`; ctx.letterSpacing = `${fs * 0.04}px`;
+  const wAT = ctx.measureText('AT').width, wMIQ = ctx.measureText('MIQ').width;
+  ctx.restore();
+  const gap = fs * 0.09;
+  const total = wAT + gap + 2 * R + gap + wMIQ;
+  const cx = GATE.x, cy = GATE.y;
+  const left = cx - (wAT + gap + R);                      // atom stays where the ring was
+  WORD = { fs, R, gap, wAT, wMIQ, cx, cy, left, right: cx + R + gap,
+           box: { x: left + total / 2, y: cy, w: total, h: R * 2.2 } };
+}
+function wordmark(t0, t, m) {
+  // letters draw themselves (outline), then fill
+  const { fs, wAT, cx, cy, left, right } = WORD;
+  const dr = seg(t, t0, t0 + 2.2), fi = seg(t, t0 + 1.2, t0 + 2.6);
+  ctx.save();
+  ctx.font = `600 ${fs}px ${F.disp}`; ctx.letterSpacing = `${fs * 0.04}px`; ctx.textBaseline = 'alphabetic';
+  const base = cy + fs * 0.36;
+  ctx.globalAlpha = m.a ?? 1;
+  if (dr > 0) {
+    ctx.strokeStyle = C.text; ctx.lineWidth = px(1.6);
+    ctx.setLineDash([fs * 6 * dr, fs * 6]);
+    ctx.textAlign = 'left'; ctx.strokeText('AT', left, base); ctx.strokeText('MIQ', right, base);
+  }
+  if (fi > 0) {
+    ctx.setLineDash([]); ctx.globalAlpha = (m.a ?? 1) * fi; ctx.fillStyle = C.text;
+    ctx.textAlign = 'left'; ctx.fillText('AT', left, base); ctx.fillText('MIQ', right, base);
+  }
+  ctx.restore();
+}
+
+// ---------- captions (one sentence at a time, centred low) ----------
+const CAPS = [
+  [8, 16.4, 'THE PROBLEM · 3 DECEMBER 2026', 'One stock trades in six Solana pools, at six prices.', 'NVDAx, tokenized Nvidia: Byreal, Orca, Raydium and Meteora'],
+  [19.6, 28.4, 'DISCOVERY · COINGECKO API', 'CoinGecko finds every pool worth watching.', '43 tokens · 31 tokenized stocks · 168 pools'],
+  [31.2, 42.2, 'LIVE STATE · SOLANA', 'ATOMIQ reads each pool straight from the chain.', 'liquidity, price and fee, decoded from raw account data'],
+  [46.8, 56.2, 'THE SPREAD ENGINE', 'Most gaps vanish once every cost is counted.', 'USDG: gap +1.6 bps, costs 2.8 bps, net −1.2 bps'],
+  [59.8, 70.4, 'PROOF · JUPITER', 'Every signal is re-quoted at real size.', '30 signals checked · 0 survived · each rejection fixed a pricing bug'],
+  [73.2, 80.6, 'ALL OR NOTHING', 'Borrow, swap, swap, repay: one atomic transaction.', 'Kamino flash loan · Jupiter legs · 8 instructions · 898 bytes'],
+  [81.4, 89.4, 'SIMULATED ON MAINNET · 3 DEC 2026', 'It came back $0.027 short, so none of it happened.', 'the repay failed and the whole transaction reverted · nothing lost'],
+  [95.2, 99.6, 'ALL OR NOTHING', 'If it can’t win, it never happened.', ''],
+];
+function wrap(text, font, maxW) {
+  ctx.font = font; const words = text.split(' '); const lines = []; let cur = '';
+  for (const w of words) { const s = cur ? cur + ' ' + w : w; if (ctx.measureText(s).width > maxW && cur) { lines.push(cur); cur = w; } else cur = s; }
+  if (cur) lines.push(cur); return lines;
+}
+function caption(t) {
+  screen();
+  const maxW = TALL ? 864 : 1500;                         // tall: middle 80% only
+  for (const [t0, t1, label, head, sub] of CAPS) {
+    const a = Math.min(seg(t, t0, t0 + 0.5), 1 - seg(t, t1 - 0.5, t1));
+    if (a <= 0) continue;
+    const hs = TALL ? 52 : 50, ls = TALL ? 21 : 19, bs = TALL ? 27 : 25;
+    const hFont = `500 ${hs}px ${F.disp}`, bFont = `400 ${bs}px ${F.ui}`;
+    const hl = wrap(head, hFont, maxW), bl = sub ? wrap(sub, bFont, maxW) : [];
+    let y = TALL ? 1500 : 858;
+    ctx.save(); ctx.globalAlpha = a; ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
+    const rise = (1 - ss(clamp((t - t0) / 0.6))) * 8;
+    ctx.translate(0, rise);
+    ctx.font = `500 ${ls}px ${F.mono}`; ctx.letterSpacing = `${ls * 0.3}px`; ctx.fillStyle = C.gold;
+    ctx.fillText(label, W / 2, y); y += hs * 1.35;
+    ctx.font = hFont; ctx.letterSpacing = '0px'; ctx.fillStyle = C.text;
+    hl.forEach(l => { ctx.fillText(l, W / 2, y); y += hs * 1.18; });
+    y += bs * 0.35;
+    ctx.font = bFont; ctx.fillStyle = C.grey;
+    bl.forEach(l => { ctx.fillText(l, W / 2, y); y += bs * 1.35; });
+    ctx.restore();
+  }
+}
+
+// ---------- background, grain, vignette ----------
+let GRAIN = null;
+function makeGrain() {
+  const g = document.createElement('canvas'); g.width = g.height = 512;
+  const gc = g.getContext('2d'); const im = gc.createImageData(512, 512); const r = rng(42);
+  for (let i = 0; i < im.data.length; i += 4) { const v = r() * 255; im.data[i] = im.data[i + 1] = im.data[i + 2] = v; im.data[i + 3] = 255; }
+  gc.putImageData(im, 0, 0); GRAIN = g;
+}
+function background(t) {
+  screen();
+  ctx.fillStyle = C.bg; ctx.fillRect(0, 0, W, H);
+  // a slow sunrise: warm light rising from below the frame over the whole film
+  const s = 0.03 + 0.09 * ss(t / DUR);
+  const g = ctx.createRadialGradient(W / 2, H * 1.25, 0, W / 2, H * 1.25, H * 1.15);
+  g.addColorStop(0, `rgba(212,175,55,${s})`); g.addColorStop(0.5, `rgba(120,80,40,${s * 0.35})`); g.addColorStop(1, 'rgba(6,10,20,0)');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+}
+function finish(t, frame) {
+  screen();
+  const v = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.35, W / 2, H / 2, Math.hypot(W, H) * 0.62);
+  v.addColorStop(0, 'rgba(0,0,0,0)'); v.addColorStop(1, 'rgba(0,0,0,0.55)');
+  ctx.fillStyle = v; ctx.fillRect(0, 0, W, H);
+  const r = rng(frame + 1);
+  ctx.save(); ctx.globalAlpha = 0.045; ctx.globalCompositeOperation = 'overlay';
+  const ox = -Math.floor(r() * 512), oy = -Math.floor(r() * 512);
+  for (let x = ox; x < W; x += 512) for (let y = oy; y < H; y += 512) ctx.drawImage(GRAIN, x, y);
+  ctx.restore();
+  const fade = Math.max(1 - seg(t, 0, 1.2), seg(t, DUR - 1.6, DUR));
+  if (fade > 0) { ctx.fillStyle = `rgba(0,0,0,${fade})`; ctx.fillRect(0, 0, W, H); }
+}
+
+// ---------- the film ----------
+function draw(t, frame = Math.round(t * 30)) {
+  cam = camera(t);
+  background(t);
+  world();
+
+  // S0: a single point of light
+  const pA = seg(t, 1, 3) * (1 - seg(t, 6.2, 7.2));
+  if (pA > 0) {
+    const br = 1 + 0.25 * Math.sin(t * 2.1);
+    glowDot(0, TALL ? 0 : 0, px(4.2 * br), C.gold2, pA, 9);
+  }
+
+  // S1 -> S2 -> S3 -> S4: the six NVDAx venues, then the 168-pool field
+  const shrink = seg(t, 18.5, 21.5);                     // big -> grid cells
+  const toPair = seg(t, 43, 46.6);                        // two cells -> big pair
+  const fieldA = 1 - seg(t, 43.4, 45.6);
+  const sceneOut = 1 - seg(t, 57.5, 60);                  // pair fades as we move on
+  // the rest of the field grows in, nearest first
+  for (let k = 0; k < NPOOLS; k++) {
+    const nv = k - nvCell(0); if (nv >= 0 && nv < 6) continue;
+    const m = MINI[k], st = 20.4 + (m.d / DMAX) * 3.2;
+    const g = segB(t, st, st + 0.9, 1.4);
+    if (g <= 0 || fieldA <= 0) continue;
+    const c = cell(k);
+    const v = { x: c.x, y: c.y + c.h * (1 - g) * 0.5, w: c.w * g, h: c.h * g };
+    vessel(v, { level: m.level, t, phase: m.phase, alpha: fieldA * clamp(g * 1.2), fill: 1 });
+  }
+  for (let i = 0; i < 6; i++) {
+    const b = big(i), c = cell(nvCell(i));
+    let v = { x: lerp(b.x, c.x, shrink), y: lerp(b.y, c.y, shrink), w: lerp(b.w, c.w, shrink), h: lerp(b.h, c.h, shrink) };
+    let alpha = 1, level = LEVELS[i];
+    const isPair = (i === DIVE || i === 5);
+    if (isPair) {
+      const p = PAIR[i === DIVE ? 0 : 1];
+      v = { x: lerp(v.x, p.x, toPair), y: lerp(v.y, p.y, toPair), w: lerp(v.w, p.w, toPair), h: lerp(v.h, p.h, toPair) };
+      alpha = sceneOut;
+      level = lerp(level, 0.5, toPair);
+    } else alpha = fieldA;
+    // birth: light flies from the point, outline draws, liquid rises
+    const born = 5.6 + i * 0.36;
+    const fly = seg(t, born, born + 1.1);
+    if (t < born) continue;
+    if (fly < 1) {
+      const p0 = { x: 0, y: 0 }, p1 = { x: b.x, y: b.y + b.h * 0.2 };
+      glowDot(lerp(p0.x, p1.x, fly), lerp(p0.y, p1.y, fly), px(3.2), C.gold2, 1 - seg(t, born + 0.8, born + 1.3), 7);
+    }
+    const drawn = seg(t, born + 0.7, born + 1.9);
+    let fill = seg(t, born + 1.2, born + 2.4);
+    // inside the dive the liquid falls away so the mechanism shows
+    if (i === DIVE) fill *= 1 - seg(t, 30.5, 32.5) * (1 - seg(t, 43, 45));
+    const scanned = t > 17 && t < 19.6 ? seg(t, 17 + i * 0.12, 17.4 + i * 0.12) * (1 - seg(t, 19, 19.6)) : 0;
+    // the gap scene: cheap pool at its level, rich pool higher by the gap
+    if (isPair && t > 44) {
+      const baseL = 0.5;
+      level = i === DIVE ? baseL : baseL + seg(t, 46.6, 48.2) * (GAP_BPS * BPS) / PAIR[1].h;
+    }
+    vessel(v, { level: level * segB(t, born + 1.2, born + 2.6, 0.8), fill, draw: drawn, glow: 1 - shrink * (1 - toPair), alpha, t, phase: i, bright: scanned > 0.5 });
+    // venue names under the big vessels
+    const la = seg(t, born + 1.4, born + 2.2) * (1 - seg(t, 17.6, 18.6));
+    monoLabel(VENUES[i], b.x, b.y + b.h / 2 + 34 / cam.z * 1.0 + 4, 15, C.grey, 'center', la, 0.22);
+  }
+  // CoinGecko scan line
+  const scan = seg(t, 16.8, 19.2);
+  if (scan > 0 && scan < 1) {
+    const top = bigBox.y - bigBox.h / 2 - 20, bot = bigBox.y + bigBox.h / 2 + 10;
+    const y = lerp(top, bot, scan);
+    ctx.save(); ctx.globalAlpha = Math.sin(scan * Math.PI);
+    const g = ctx.createLinearGradient(-bigBox.w / 2, 0, bigBox.w / 2, 0);
+    g.addColorStop(0, 'rgba(243,215,122,0)'); g.addColorStop(0.5, C.gold2); g.addColorStop(1, 'rgba(243,215,122,0)');
+    ctx.strokeStyle = g; ctx.lineWidth = px(1.6); ctx.shadowColor = C.gold2; ctx.shadowBlur = 16;
+    ctx.beginPath(); ctx.moveTo(-bigBox.w / 2, y); ctx.lineTo(bigBox.w / 2, y); ctx.stroke(); ctx.restore();
+  }
+
+  // S3: inside one pool, its liquidity draws itself, bar by bar
+  const inside = seg(t, 31, 32.6) * (1 - seg(t, 43, 44.6));
+  if (inside > 0) {
+    const c = cell(nvCell(DIVE)), r = c.w / 2;
+    const x0 = c.x - r * 0.82, x1 = c.x + r * 0.82, base = c.y + c.h / 2 - r * 0.62, topY = c.y - c.h / 2 + c.h * 0.16;
+    const N = 33, bw = (x1 - x0) / N, rr = rng(11);
+    ctx.save(); innerClip(c); ctx.clip();
+    for (let j = 0; j < N; j++) {
+      const u = (j - (N - 1) / 2) / (N / 2.6);
+      const hgt = Math.exp(-u * u) * (0.75 + 0.25 * rr()) + 0.04;
+      const g = segB(t, 32.2 + j * 0.085, 33.2 + j * 0.085, 1.1);
+      const hh = (base - topY) * 0.86 * hgt * g;
+      const x = x0 + j * bw;
+      const grd = ctx.createLinearGradient(0, base, 0, base - hh);
+      grd.addColorStop(0, 'rgba(212,175,55,0.35)'); grd.addColorStop(1, 'rgba(243,215,122,0.95)');
+      ctx.globalAlpha = inside; ctx.fillStyle = grd;
+      ctx.fillRect(x + bw * 0.16, base - hh, bw * 0.68, hh);
+    }
+    // the live price, settling on the book
+    const pc = seg(t, 35.6, 36.8);
+    if (pc > 0) {
+      const xp = c.x + bw * 0.5 + Math.sin(t * 0.9) * bw * 0.35;
+      ctx.globalAlpha = inside * pc; ctx.strokeStyle = C.text; ctx.lineWidth = px(1.4); ctx.setLineDash([px(6), px(6)]);
+      ctx.beginPath(); ctx.moveTo(xp, base); ctx.lineTo(xp, topY + (base - topY) * 0.02); ctx.stroke();
+      ctx.setLineDash([]);
+      glowDot(xp, topY + (base - topY) * 0.02, px(3.5), C.gold2, inside * pc, 5);
+    }
+    // baseline
+    ctx.globalAlpha = inside * 0.6; ctx.strokeStyle = C.gold; ctx.lineWidth = px(1);
+    ctx.beginPath(); ctx.moveTo(x0, base); ctx.lineTo(x1, base); ctx.stroke();
+    ctx.restore();
+  }
+
+  // S4: the gap, then the costs
+  if (t > 46 && sceneOut > 0) {
+    const L = PAIR[0], Rr = PAIR[1];
+    const bot = L.y + L.h / 2, lowY = bot - 0.5 * L.h, highY = lowY - GAP_BPS * BPS, costY = lowY - COST_BPS * BPS;
+    const gA = seg(t, 47.4, 48.4) * sceneOut;
+    // gap bracket between the pools
+    const bx = 0;
+    ctx.save(); ctx.globalAlpha = gA; ctx.strokeStyle = C.gold2; ctx.lineWidth = px(1.6);
+    ctx.setLineDash([px(4), px(5)]);
+    ctx.beginPath(); ctx.moveTo(L.x + L.w / 2 + px(10), lowY); ctx.lineTo(bx + px(30), lowY);
+    ctx.moveTo(Rr.x - Rr.w / 2 - px(10), highY); ctx.lineTo(bx - px(30), highY); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.beginPath(); ctx.moveTo(bx, lowY); ctx.lineTo(bx, highY);
+    ctx.moveTo(bx - px(10), lowY); ctx.lineTo(bx + px(10), lowY); ctx.moveTo(bx - px(10), highY); ctx.lineTo(bx + px(10), highY); ctx.stroke();
+    ctx.restore();
+    monoLabel('GAP +1.6', bx + px(16), lerp(lowY, highY, 0.5), 17, C.gold2, 'left', gA, 0.16);
+    // costs settle on top of the cheap pool's level
+    const cA = seg(t, 49.6, 51.8);
+    if (cA > 0) {
+      const ct = lerp(lowY, costY, cA);
+      ctx.save(); ctx.globalAlpha = sceneOut;
+      ctx.beginPath(); ctx.rect(L.x - L.w / 2, ct, L.w, lowY - ct); ctx.clip();
+      ctx.fillStyle = 'rgba(140,140,136,0.28)'; ctx.fillRect(L.x - L.w / 2, ct, L.w, lowY - ct);
+      ctx.strokeStyle = 'rgba(200,200,196,0.55)'; ctx.lineWidth = px(1);
+      for (let x = L.x - L.w; x < L.x + L.w; x += px(9)) { ctx.beginPath(); ctx.moveTo(x, lowY); ctx.lineTo(x + (lowY - costY), costY); ctx.stroke(); }
+      ctx.restore();
+      if (TALL) monoLabel('COSTS 2.8', L.x, L.y - L.h / 2 - px(30), 17, C.grey, 'center', seg(t, 50.2, 51) * sceneOut, 0.16);
+      else monoLabel('COSTS 2.8', L.x - L.w / 2 - px(22), lerp(lowY, ct, 0.5), 17, C.grey, 'right', seg(t, 50.2, 51) * sceneOut, 0.16);
+    }
+    // what's left: below zero
+    const nA = seg(t, 52.2, 53.2) * sceneOut;
+    if (nA > 0) {
+      ctx.save(); ctx.globalAlpha = nA; ctx.strokeStyle = C.red; ctx.lineWidth = px(1.6);
+      ctx.setLineDash([px(4), px(5)]);
+      ctx.beginPath(); ctx.moveTo(L.x + L.w / 2 + px(10), costY); ctx.lineTo(Rr.x + Rr.w / 2 + px(TALL ? 16 : 26), costY); ctx.stroke();
+      ctx.setLineDash([]);
+      const rx = Rr.x + Rr.w / 2 + px(TALL ? 16 : 26);
+      ctx.beginPath(); ctx.moveTo(rx, highY); ctx.lineTo(rx, costY);
+      ctx.moveTo(rx - px(8), highY); ctx.lineTo(rx + px(8), highY); ctx.moveTo(rx - px(8), costY); ctx.lineTo(rx + px(8), costY); ctx.stroke();
+      ctx.restore();
+      if (TALL) monoLabel('NET −1.2', Rr.x, Rr.y - Rr.h / 2 - px(30), 17, C.red, 'center', nA, 0.16);
+      else monoLabel('NET −1.2', rx + px(18), lerp(highY, costY, 0.5), 17, C.red, 'left', nA, 0.16);
+    }
+    // pool names
+    const na = seg(t, 46.6, 47.6) * sceneOut;
+    monoLabel('ORCA', L.x, L.y + L.h / 2 + px(34), 15, C.grey, 'center', na, 0.22);
+    monoLabel('ZEROFI', Rr.x, Rr.y + Rr.h / 2 + px(34), 15, C.grey, 'center', na, 0.22);
+  }
+
+  // S5: thirty signals through Jupiter's gate
+  const gateIn = seg(t, 58.4, 59.6);
+  const curl = seg(t, 70.6, 72.4);                        // the gate bends into the ring
+  if (gateIn > 0) {
+    // signals
+    let crossed = 0;
+    for (let i = 0; i < NSIG; i++) {
+      const s0 = sigSpawn(i), u = (t - s0) / SIG_TRAVEL;
+      if (u < 0) continue;
+      const gd = TALL ? GATE.y - SRC.y : GATE.x - SRC.x;
+      let x, y, col = C.gold2, a = 1;
+      if (u < 1) {
+        const e = u; x = SRC.x + DIR.x * gd * e; y = SRC.y + DIR.y * gd * e;
+        a = clamp(u * 4);
+      } else {
+        crossed++;
+        const k = seg(t, s0 + SIG_TRAVEL, s0 + SIG_TRAVEL + 0.9), p = pile(i);
+        const gx = SRC.x + DIR.x * gd, gy = SRC.y + DIR.y * gd;
+        x = lerp(gx, p.x, k); y = lerp(gy, p.y, k);
+        col = C.red; a = lerp(1, 0.55, k);
+      }
+      a *= 1 - seg(t, 70.4, 72);
+      if (a <= 0) continue;
+      ctx.save(); ctx.globalAlpha = a; ctx.translate(x, y); if (TALL) ctx.rotate(Math.PI / 2);
+      ctx.fillStyle = col; ctx.shadowColor = col; ctx.shadowBlur = 10;
+      const L = 30, hh = 11;
+      ctx.beginPath(); ctx.roundRect(-L / 2, -hh / 2, L, hh, hh / 2); ctx.fill();
+      ctx.restore();
+    }
+    const cA = gateIn * (1 - seg(t, 70.4, 71.4));
+    const cpos = TALL ? { x: GATE.x - GATE.len / 2 - px(30), y: GATE.y, al: 'right' } : { x: GATE.x, y: GATE.y - GATE.len / 2 - px(34), al: 'center' };
+    monoLabel(`SURVIVED ${0} / ${crossed}`, cpos.x, cpos.y, 17, crossed ? C.red : C.grey, cpos.al, cA, 0.16);
+    monoLabel('JUPITER', TALL ? GATE.x + GATE.len / 2 + px(30) : GATE.x, TALL ? GATE.y : GATE.y + GATE.len / 2 + px(34), 15, C.grey, TALL ? 'left' : 'center', cA, 0.22);
+    // the gate: a line of light, which curls into a ring
+    const N = 90, Rg = RING;
+    ctx.save(); ctx.strokeStyle = C.gold2; ctx.lineWidth = px(2.2); ctx.shadowColor = 'rgba(243,215,122,0.7)'; ctx.shadowBlur = 14;
+    ctx.globalAlpha = gateIn;
+    ctx.beginPath();
+    const s0 = 0.5 - gateIn / 2, s1 = 0.5 + gateIn / 2;   // the line grows from its middle
+    let started = false;
+    for (let k = 0; k <= N; k++) {
+      const s = k / N;
+      if (s < s0 - 1e-9 || s > s1 + 1e-9) continue;
+      // line: perpendicular to travel
+      const lx = TALL ? GATE.x - GATE.len / 2 + s * GATE.len : GATE.x;
+      const ly = TALL ? GATE.y : GATE.y - GATE.len / 2 + s * GATE.len;
+      // ring: start at the top, go clockwise
+      const ang = -Math.PI / 2 + s * TAU;
+      const x = lerp(lx, GATE.x + Rg * Math.cos(ang), curl), y = lerp(ly, GATE.y + Rg * Math.sin(ang), curl);
+      if (!started) { ctx.moveTo(x, y); started = true; } else ctx.lineTo(x, y);
+    }
+    if (t < 90.3) ctx.stroke();
+    ctx.restore();
+  }
+
+  // S6: one atomic transaction around the ring
+  if (t > 72.4 && t < 91) {
+    const st = [['BORROW', -Math.PI / 2], ['SWAP', 0], ['SWAP', Math.PI / 2], ['REPAY', Math.PI]];
+    const A = (t < 90 ? 1 : 1 - seg(t, 90, 90.8));
+    // electron path: borrow -> swap -> swap -> repay, then rewind
+    const legs = [[75.2, 76.8], [77.2, 78.8], [79.2, 80.8]];
+    let ang = -Math.PI / 2;
+    legs.forEach(([a0, a1], i) => { ang += (Math.PI / 2) * seg(t, a0, a1); });
+    const rew = seg(t, 82.2, 84.2);
+    ang = lerp(ang, -Math.PI / 2, rew);
+    const lit = (i) => (i === 0 ? t > 75 : t > legs[i - 1][1] - 0.1) && rew < (1 - i / 4) ;
+    // trail
+    if (t > 75) {
+      ctx.save(); ctx.globalAlpha = A * 0.9; ctx.strokeStyle = C.gold; ctx.lineWidth = px(5); ctx.lineCap = 'round';
+      ctx.shadowColor = C.gold2; ctx.shadowBlur = 12;
+      ctx.beginPath(); ctx.arc(GATE.x, GATE.y, RING, -Math.PI / 2, ang + 1e-4, false); ctx.stroke(); ctx.restore();
+    }
+    st.forEach(([name, a], i) => {
+      const appear = segB(t, 73.6 + i * 0.38, 74.3 + i * 0.38, 1.6);
+      if (appear <= 0) return;
+      const x = GATE.x + RING * Math.cos(a), y = GATE.y + RING * Math.sin(a);
+      const on = lit(i), short = i === 3 && t > 80.9 && rew < 0.75;
+      ctx.save(); ctx.globalAlpha = A;
+      ctx.beginPath(); ctx.arc(x, y, px(9) * appear, 0, TAU);
+      ctx.fillStyle = short ? C.red : on ? C.gold2 : C.bg; ctx.fill();
+      ctx.strokeStyle = short ? C.red : C.gold; ctx.lineWidth = px(2); ctx.stroke();
+      ctx.restore();
+      const off = px(38);
+      const lx = x + Math.cos(a) * off * (Math.abs(Math.cos(a)) > 0.5 ? 1.15 : 0), ly = y + Math.sin(a) * off;
+      monoLabel(name, lx, ly, 16, short ? C.red : on ? C.text : C.grey, Math.cos(a) > 0.5 ? 'left' : Math.cos(a) < -0.5 ? 'right' : 'center', A * appear, 0.2);
+    });
+    if (t > 75) glowDot(GATE.x + RING * Math.cos(ang), GATE.y + RING * Math.sin(ang), px(5), C.gold2, A, 5);
+    // centre readout
+    const r1 = seg(t, 75.2, 75.8) * (1 - seg(t, 80.6, 81));
+    monoLabel('100 USDC', GATE.x, GATE.y, 22, C.text, 'center', A * r1, 0.12);
+    const r2 = seg(t, 81, 81.4) * (1 - seg(t, 83.6, 84));
+    monoLabel('SHORT $0.027', GATE.x, GATE.y, 22, C.red, 'center', A * r2, 0.12);
+    const r3 = seg(t, 84.2, 84.8) * (1 - seg(t, 89.4, 90));
+    monoLabel('REVERTED', GATE.x, GATE.y, 22, C.red, 'center', A * r3, 0.3);
+  }
+
+  // S7: the ring tilts into an orbit, gains two more: an atom, the O of ATOMIQ
+  if (t > 90) {
+    const k = seg(t, 90.2, 93.4);
+    const spin = (t - 90) * (TAU / 4);                    // one orbit per 4 s
+    atom(GATE.x, GATE.y, RING, { k, spin, lw: px(2.4) });
+    wordmark(93.2, t, { a: 1 });
+  }
+
+  // S8: end card
+  screen();
+  const eA = seg(t, 100.2, 101) * (1 - seg(t, DUR - 1.6, DUR));
+  if (eA > 0) {
+    ctx.save(); ctx.globalAlpha = eA; ctx.textAlign = 'center';
+    let y = TALL ? 1500 : 860;
+    ctx.font = `500 ${TALL ? 40 : 36}px ${F.disp}`; ctx.fillStyle = C.gold2;
+    ctx.fillText('Long-tail atomic arbitrage on Solana', W / 2, y);
+    y += TALL ? 76 : 64;
+    ctx.font = `400 ${TALL ? 19 : 19}px ${F.mono}`; ctx.fillStyle = C.grey; ctx.letterSpacing = '1px';
+    const fine = TALL
+      ? ['Live trading switched off for now:', 'every trade is tested before it\u2019s sent', 'Figures from live runs, 3 Dec 2026', 'Data: CoinGecko API & GeckoTerminal', 'github.com/Midas3007/ATOMIQ']
+      : ['Live trading switched off for now: every trade is tested before it\u2019s sent', 'Figures from live runs, 3 Dec 2026 · Data: CoinGecko API & GeckoTerminal', 'github.com/Midas3007/ATOMIQ'];
+    fine.forEach(l => { ctx.fillText(l, W / 2, y); y += TALL ? 32 : 30; });
+    ctx.restore();
+  }
+
+  caption(t);
+  finish(t, frame);
+}
+
+// ---------- logo-only rendering (for docs/brand) ----------
+function drawLogo(kind, spin = 0) {
+  ctx.clearRect(0, 0, W, H);
+  if (kind === 'mark') {
+    cam = { x: 0, y: 0, z: 1 }; world();
+    const R = Math.min(W, H) * 0.42;
+    atom(W / 2 - W / 2, 0, R, { k: 1, spin, lw: R * 0.035, blur: R * 0.06, er: R * 0.06 });
+  } else {
+    cam = { x: WORD.box.x, y: WORD.box.y, z: Math.min(W / (WORD.box.w * 1.08), H / (WORD.box.h * 1.25)) }; world();
+    atom(WORD.cx, WORD.cy, WORD.R, { k: 1, spin, lw: px(3), blur: 10 });
+    wordmark(-10, 0, { a: 1 });
+  }
+}
+
+window.ready = (async () => {
+  await Promise.all([
+    document.fonts.load(`600 100px ${F.disp}`), document.fonts.load(`500 100px ${F.disp}`),
+    document.fonts.load(`400 20px ${F.ui}`), document.fonts.load(`500 20px ${F.mono}`), document.fonts.load(`400 20px ${F.mono}`),
+  ]);
+  makeGrain(); measureWord();
+  return true;
+})();
+window.draw = draw; window.drawLogo = drawLogo; window.DUR = DUR;
+</script>
+</body>
+</html>

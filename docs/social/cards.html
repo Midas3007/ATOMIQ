@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>ATOMIQ social cards</title>
+<style>html, body { margin: 0; background: #000; } canvas { display: block; } img { display: none; }</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<img id="dash" src="../demo-film/capture/dashboard.png">
+<img id="mark" src="../brand/atomiq-mark.png">
+<script src="../demo-film/capture/data.js"></script>
+<script src="data.js"></script>
+<script>
+// Daily build-in-public cards, 1080x1350 (4:5). Every number is read from the live capture
+// (../demo-film/capture) or from verified.jsonl (data.js). ?card=1..9
+const W = 1080, H = 1350;
+const cv = document.getElementById('c'); cv.width = W; cv.height = H;
+const ctx = cv.getContext('2d');
+const DASH = document.getElementById('dash'), MARK = document.getElementById('mark');
+const B = window.BOXES, FX = window.FACTS, S = window.SOCIAL;
+const C = { bg: '#060a14', gold: '#D4AF37', gold2: '#F3D77A', text: '#F4F4F0', grey: '#8C8C88', red: '#ff7a7a', green: '#7fd6a4', line: 'rgba(212,175,55,0.35)' };
+const F = { disp: '"Inter Display", Inter, sans-serif', ui: 'Inter, sans-serif', mono: '"JetBrains Mono", monospace' };
+const TAU = Math.PI * 2;
+const fmt = (v, d = 0) => v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
+function rng(seed) { return () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let r = Math.imul(seed ^ seed >>> 15, 1 | seed); r = r + Math.imul(r ^ r >>> 7, 61 | r) ^ r; return ((r ^ r >>> 14) >>> 0) / 4294967296; }; }
+
+function atom(cx, cy, R) {
+  const rots = [0, Math.PI / 3, 2 * Math.PI / 3], sy = 0.36;
+  ctx.save(); ctx.strokeStyle = C.gold; ctx.lineWidth = Math.max(1.5, R * 0.022); ctx.shadowColor = 'rgba(212,175,55,0.55)'; ctx.shadowBlur = R * 0.08;
+  rots.forEach(r => { ctx.beginPath(); ctx.ellipse(cx, cy, R, R * sy, r, 0, TAU); ctx.stroke(); }); ctx.restore();
+  const n = R * 0.15, g = ctx.createRadialGradient(cx - n * 0.35, cy - n * 0.4, n * 0.1, cx, cy, n);
+  g.addColorStop(0, '#fff6cf'); g.addColorStop(0.35, C.gold2); g.addColorStop(0.8, C.gold); g.addColorStop(1, '#8a6d1c');
+  const h = ctx.createRadialGradient(cx, cy, 0, cx, cy, n * 3.2); h.addColorStop(0, 'rgba(243,215,122,0.35)'); h.addColorStop(1, 'rgba(243,215,122,0)');
+  ctx.fillStyle = h; ctx.beginPath(); ctx.arc(cx, cy, n * 3.2, 0, TAU); ctx.fill();
+  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(cx, cy, n, 0, TAU); ctx.fill();
+  rots.forEach((rot, i) => {
+    const a = i * TAU / 3 + 0.6, ex = R * Math.cos(a), ey = R * sy * Math.sin(a);
+    const x = cx + ex * Math.cos(rot) - ey * Math.sin(rot), y = cy + ex * Math.sin(rot) + ey * Math.cos(rot), e = R * 0.05;
+    const eg = ctx.createRadialGradient(x, y, 0, x, y, e * 4); eg.addColorStop(0, C.gold2); eg.addColorStop(0.25, 'rgba(243,215,122,0.6)'); eg.addColorStop(1, 'rgba(243,215,122,0)');
+    ctx.fillStyle = eg; ctx.beginPath(); ctx.arc(x, y, e * 4, 0, TAU); ctx.fill();
+    ctx.fillStyle = '#fffbe8'; ctx.beginPath(); ctx.arc(x, y, e * 0.6, 0, TAU); ctx.fill();
+  });
+}
+function background() {
+  ctx.fillStyle = C.bg; ctx.fillRect(0, 0, W, H);
+  const g = ctx.createRadialGradient(W / 2, H * 1.2, 0, W / 2, H * 1.2, H * 1.0);
+  g.addColorStop(0, 'rgba(212,175,55,0.10)'); g.addColorStop(0.5, 'rgba(120,80,40,0.03)'); g.addColorStop(1, 'rgba(6,10,20,0)');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+}
+function finish() {
+  const v = ctx.createRadialGradient(W / 2, H / 2, W * 0.4, W / 2, H / 2, Math.hypot(W, H) * 0.62);
+  v.addColorStop(0, 'rgba(0,0,0,0)'); v.addColorStop(1, 'rgba(0,0,0,0.45)'); ctx.fillStyle = v; ctx.fillRect(0, 0, W, H);
+  const g = document.createElement('canvas'); g.width = g.height = 256;
+  const gc = g.getContext('2d'), im = gc.createImageData(256, 256), r = rng(7);
+  for (let i = 0; i < im.data.length; i += 4) { const n = r() * 255; im.data[i] = im.data[i + 1] = im.data[i + 2] = n; im.data[i + 3] = 255; }
+  gc.putImageData(im, 0, 0);
+  ctx.save(); ctx.globalAlpha = 0.04; ctx.globalCompositeOperation = 'overlay';
+  for (let x = 0; x < W; x += 256) for (let y = 0; y < H; y += 256) ctx.drawImage(g, x, y);
+  ctx.restore();
+}
+function wrap(text, font, maxW) {
+  ctx.font = font; const out = []; let cur = '';
+  for (const w of text.split(' ')) { const s = cur ? cur + ' ' + w : w; if (ctx.measureText(s).width > maxW && cur) { out.push(cur); cur = w; } else cur = s; }
+  if (cur) out.push(cur); return out;
+}
+// label, headline, subtitle at the top; returns the y where the visual can start
+function head(label, title, sub) {
+  let y = 132;
+  ctx.textAlign = 'left';
+  ctx.font = `500 22px ${F.mono}`; ctx.letterSpacing = '6px'; ctx.fillStyle = C.gold; ctx.fillText(label, 90, y);
+  ctx.letterSpacing = '0px'; y += 84;
+  const tf = `600 66px ${F.disp}`;
+  for (const l of wrap(title, tf, 900)) { ctx.font = tf; ctx.fillStyle = C.text; ctx.fillText(l, 88, y); y += 78; }
+  if (sub) { y += 4; const sf = `400 29px ${F.ui}`; for (const l of wrap(sub, sf, 880)) { ctx.font = sf; ctx.fillStyle = C.grey; ctx.fillText(l, 90, y); y += 42; } }
+  return y + 30;
+}
+function footer(source = 'Data: CoinGecko API & GeckoTerminal · live, 3–4 Dec 2026') {
+  const y = 1262;
+  ctx.strokeStyle = 'rgba(140,140,136,0.25)'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(90, y - 48); ctx.lineTo(W - 90, y - 48); ctx.stroke();
+  atom(108, y - 9, 20);
+  ctx.textAlign = 'left'; ctx.font = `600 26px ${F.disp}`; ctx.letterSpacing = '2px'; ctx.fillStyle = C.text; ctx.fillText('ATOMIQ', 140, y);
+  ctx.letterSpacing = '0px'; ctx.textAlign = 'right'; ctx.font = `400 17px ${F.mono}`; ctx.fillStyle = C.grey; ctx.fillText(source, W - 90, y);
+}
+function panel(x, y, w, h, fill = '#0a0f1b') {
+  ctx.save(); ctx.shadowColor = 'rgba(0,0,0,0.55)'; ctx.shadowBlur = 40; ctx.shadowOffsetY = 12;
+  ctx.fillStyle = fill; ctx.beginPath(); ctx.roundRect(x, y, w, h, 18); ctx.fill(); ctx.restore();
+  ctx.strokeStyle = C.line; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.roundRect(x, y, w, h, 18); ctx.stroke();
+}
+// a crop of the real dashboard (CSS px of the capture), framed as a glass panel, faded at the right
+function crop(r, x, y, w, fadeRight = true) {
+  const s = w / r.w, h = r.h * s;
+  panel(x, y, w, h);
+  ctx.save(); ctx.beginPath(); ctx.roundRect(x, y, w, h, 18); ctx.clip();
+  ctx.drawImage(DASH, r.x * 2, r.y * 2, r.w * 2, r.h * 2, x, y, w, h);
+  if (fadeRight) {
+    const g = ctx.createLinearGradient(x + w - 140, 0, x + w, 0);
+    g.addColorStop(0, 'rgba(6,10,20,0)'); g.addColorStop(1, 'rgba(6,10,20,0.95)'); ctx.fillStyle = g; ctx.fillRect(x + w - 140, y, 140, h);
+  }
+  ctx.restore();
+  return h;
+}
+function bigStat(value, label, x, y, color = 'gold', size = 130, align = 'left') {
+  const g = ctx.createLinearGradient(0, y - size, 0, y);
+  if (color === 'red') { g.addColorStop(0, '#ffc0c0'); g.addColorStop(1, C.red); } else { g.addColorStop(0, '#fff3c4'); g.addColorStop(1, C.gold); }
+  ctx.textAlign = align; ctx.font = `600 ${size}px ${F.disp}`; ctx.fillStyle = g; ctx.fillText(value, x, y);
+  if (label) { ctx.font = `500 19px ${F.mono}`; ctx.letterSpacing = '4px'; ctx.fillStyle = C.grey; ctx.fillText(label, x, y + 46); ctx.letterSpacing = '0px'; }
+}
+
+const CARDS = {
+  1() {
+    const y = head('BUILDING IN PUBLIC · DAY 1', 'Meet ATOMIQ.', 'A long-tail arbitrage scanner for Solana: it finds price gaps between small pools and proves each one before a cent moves.');
+    const cx = W / 2, cy = y + 330, R = 250;
+    const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, R * 1.6); g.addColorStop(0, 'rgba(243,215,122,0.18)'); g.addColorStop(1, 'rgba(243,215,122,0)');
+    ctx.fillStyle = g; ctx.fillRect(0, cy - R * 1.6, W, R * 3.2);
+    atom(cx, cy, R);
+    ctx.textAlign = 'center'; ctx.font = `500 22px ${F.mono}`; ctx.letterSpacing = '6px'; ctx.fillStyle = C.gold;
+    ctx.fillText('FIND · VERIFY · ALL OR NOTHING', cx, cy + R + 80); ctx.letterSpacing = '0px';
+    footer('Built for the CoinGecko × Superteam Long Tail hackathon');
+  },
+  2() {
+    const y = head('THE PROBLEM', 'One stock, many pools, many prices.', 'A tokenized stock like NVDAx trades in up to six small Solana pools at once, and their prices drift apart.');
+    crop({ x: B.tokens.x, y: B.tokens.y, w: 760, h: 380 }, 90, y + 10, 900);
+    footer();
+  },
+  3() {
+    const y = head('DISCOVERY · COINGECKO API', 'CoinGecko builds the universe for me.', 'Its category endpoints list every tokenized stock, and its on-chain API lists every pool each one trades in.');
+    const sy = y + 190;
+    bigStat(fmt(FX.tokens), 'TOKENS', 90, sy);
+    bigStat(fmt(FX.stocks), 'TOKENIZED STOCKS', 420, sy);
+    bigStat(fmt(FX.pools), 'POOLS', 790, sy);
+    crop({ x: B.kpis.x, y: B.kpis.y, w: 900, h: 116 }, 90, sy + 120, 900);
+    ctx.textAlign = 'left'; ctx.font = `400 24px ${F.ui}`; ctx.fillStyle = C.grey;
+    ctx.fillText('New listings join automatically. No hand-made token lists.', 90, sy + 120 + 116 * 1 + 70);
+    footer();
+  },
+  4() {
+    const y = head('A LESSON FROM TESTING', 'Indexed prices can show gaps that aren’t there.', 'NVDAx looked 50 bps apart across pools on indexed (last-traded) prices. Read live from the chain, the gap was about 4 bps.');
+    const by = y + 90, maxW = 600, unit = maxW / 50;
+    const bar = (label, bps, yy, col) => {
+      ctx.textAlign = 'left'; ctx.font = `500 20px ${F.mono}`; ctx.letterSpacing = '3px'; ctx.fillStyle = C.grey; ctx.fillText(label, 90, yy); ctx.letterSpacing = '0px';
+      const g = ctx.createLinearGradient(90, 0, 90 + bps * unit, 0); g.addColorStop(0, col[0]); g.addColorStop(1, col[1]);
+      ctx.fillStyle = g; ctx.beginPath(); ctx.roundRect(90, yy + 24, Math.max(bps * unit, 16), 74, 12); ctx.fill();
+      ctx.font = `600 64px ${F.disp}`; ctx.fillStyle = C.text; ctx.fillText(`${bps} bps`, 90 + Math.max(bps * unit, 16) + 24, yy + 84);
+    };
+    bar('INDEXED POOL PRICES', 50, by, ['#5a4a1c', C.gold]);
+    bar('LIVE, FROM THE CHAIN', 4, by + 190, ['#8a7a3c', C.gold2]);
+    ctx.font = `400 26px ${F.ui}`; ctx.fillStyle = C.grey; ctx.textAlign = 'left';
+    const notes = wrap('So ATOMIQ uses CoinGecko to find pools, then decodes each pool’s live state on Solana to price it.', `400 26px ${F.ui}`, 900);
+    notes.forEach((l, i) => ctx.fillText(l, 90, by + 420 + i * 38));
+    footer('NVDAx during testing · bar lengths to scale');
+  },
+  5() {
+    const y = head('PROOF · JUPITER', 'Every signal gets a second opinion.', 'Before anything is trusted, Jupiter re-quotes the round trip at real sizes. So far, none has survived.');
+    bigStat(`${S.verified} → ${S.profitable}`, 'CHECKED BY JUPITER → SURVIVED', 90, y + 140);
+    crop({ x: B.verifs.x, y: B.verifs.y, w: B.verifs.w, h: Math.min(420, (1170 - (y + 230)) * B.verifs.w / 900) }, 90, y + 230, 900, false);
+    footer('Jupiter quotes · verified.jsonl, 3–4 Dec 2026');
+  },
+  6() {
+    const y = head('ALL OR NOTHING', 'A losing trade costs nothing.', 'Survivors become one transaction: flash loan, two swaps, repay. Here is a real one, simulated on mainnet.');
+    const lines = FX.sim.text.split('\n').filter(l => /reserve|simulation|tx |quoted|RESULT|insufficient/.test(l))
+      .map(l => l.replace(/\s+\(impersonated.*\)/, '').replace(/2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH/g, 'USDG'))
+      .map(l => l.length > 54 ? l.slice(0, 53) + '…' : l);
+    const py = y + 20, ph = 70 + lines.length * 40;
+    panel(90, py, 900, ph, '#04060a');
+    ctx.textAlign = 'left'; ctx.font = `400 22px ${F.mono}`;
+    lines.forEach((l, i) => { ctx.fillStyle = /RESULT|insufficient/.test(l) ? C.red : /tx |quoted/.test(l) ? C.text : '#9fb0a2'; ctx.fillText(l.trim(), 122, py + 56 + i * 40); });
+    bigStat(`−$${fmt(Math.abs(FX.sim.profit), 3)}`, 'SHORT, SO THE WHOLE TRANSACTION REVERTED', 90, py + ph + 170, 'red');
+    footer(`${FX.sim.ix} instructions · ${FX.sim.bytes} bytes · Solana mainnet simulation`);
+  },
+  7() {
+    const y = head('THE OVERNIGHT RUN', `${S.jto.length} signals. ${S.jto.length} rejections.`, `I left ATOMIQ scanning for ${S.run.hours} hours (${fmt(S.run.route_checks)} route checks). One JTO pool showed a gap that grew to 3.5%. Jupiter said no every time.`);
+    const x0 = 150, x1 = 990, top = y + 40, mid = top + 330, bot = mid + 200, n = S.jto.length;
+    const maxSig = Math.max(...S.jto.map(d => d.sig));
+    ctx.strokeStyle = 'rgba(140,140,136,0.3)'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(x0, mid); ctx.lineTo(x1, mid); ctx.stroke();
+    ctx.textAlign = 'right'; ctx.font = `400 16px ${F.mono}`; ctx.fillStyle = C.grey;
+    ctx.fillText('signal', x0 - 14, top + 14); ctx.fillText(`${fmt(maxSig)} bps`, x0 - 14, top + 40);
+    ctx.fillText('Jupiter', x0 - 14, mid + 40); ctx.fillText('per $100', x0 - 14, mid + 62);
+    const bw = (x1 - x0) / n;
+    S.jto.forEach((d, i) => {
+      const x = x0 + i * bw + bw * 0.18, w = bw * 0.64, h = (d.sig / maxSig) * (mid - top - 20);
+      const g = ctx.createLinearGradient(0, mid - h, 0, mid); g.addColorStop(0, C.gold2); g.addColorStop(1, '#6b5a22');
+      ctx.fillStyle = g; ctx.beginPath(); ctx.roundRect(x, mid - h, w, h, 4); ctx.fill();
+      const ph = (Math.abs(d.pnl) / 1.0) * (bot - mid - 30);
+      ctx.fillStyle = C.red; ctx.beginPath(); ctx.roundRect(x, mid + 6, w, ph, 4); ctx.fill();
+    });
+    ctx.textAlign = 'left'; ctx.font = `400 16px ${F.mono}`; ctx.fillStyle = C.grey;
+    ctx.fillText(`${S.jto[0].t} UTC`, x0, bot + 34); ctx.textAlign = 'right'; ctx.fillText(`${S.jto[n - 1].t} UTC`, x1, bot + 34);
+    ctx.textAlign = 'left'; ctx.font = `400 25px ${F.ui}`; ctx.fillStyle = C.grey;
+    wrap('The pool had stopped trading, so its price froze while the market moved. Fix shipped: pools with no trades in the last hour are skipped, and a pool pair Jupiter rejects twice is muted.', `400 25px ${F.ui}`, 900)
+      .forEach((l, i) => ctx.fillText(l, 90, bot + 100 + i * 36));
+    footer('Gold: signal size · red: Jupiter P&L (−$0.57 to −$0.83)');
+  },
+  8() {
+    const y = head('CROSS-ISSUER', 'Same stock, two issuers, two prices.', `xStocks and Ondo both tokenize the same shares. ATOMIQ compares them per share, after each token’s on-chain multiplier.`);
+    if (FX.xi) bigStat(`+${FX.xi.live} bps`, `${FX.xi.sym} VS ${FX.xi.twin} · LIVE (+${FX.xi.cg} ON COINGECKO)`, 90, y + 140);
+    crop({ x: B.xiss.x, y: B.xiss.y, w: 860, h: 420 }, 90, y + 230, 900);
+    footer();
+  },
+  9() {
+    const y = head('SUBMITTED', 'ATOMIQ is in.', 'Long-tail atomic arbitrage on Solana, built on the CoinGecko API. Open source, with a demo and every result, good or bad.');
+    const cx = W / 2, cy = y + 300, R = 200;
+    atom(cx, cy, R);
+    ctx.textAlign = 'center'; ctx.font = `600 64px ${F.disp}`; ctx.letterSpacing = '3px'; ctx.fillStyle = C.text; ctx.fillText('ATOMIQ', cx, cy + R + 100);
+    ctx.letterSpacing = '0px'; ctx.font = `400 24px ${F.mono}`; ctx.fillStyle = C.gold2; ctx.fillText('github.com/Midas3007/ATOMIQ', cx, cy + R + 160);
+    footer('CoinGecko × Superteam · Long Tail hackathon');
+  },
+};
+
+window.ready = (async () => {
+  await Promise.all([document.fonts.load(`600 60px ${F.disp}`), document.fonts.load(`400 20px ${F.ui}`),
+    document.fonts.load(`500 20px ${F.mono}`), document.fonts.load(`400 20px ${F.mono}`), DASH.decode(), MARK.decode()]);
+  return true;
+})();
+window.draw = (n) => { ctx.setTransform(1, 0, 0, 1, 0, 0); background(); CARDS[n](); finish(); };
+window.N = Object.keys(CARDS).length;
+</script>
+</body>
+</html>

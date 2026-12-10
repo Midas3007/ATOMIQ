@@ -65,7 +65,60 @@ impl<'a> Discovery<'a> {
             for m in &group.mints {
                 targets.push((group.class, m.clone()));
             }
-            for sym in &group.symbols {
+            let mut symbols: Vec<&String> = group.symbols.iter().collect();
+            for cat in &group.reference_categories {
+                match self.cg.category_solana_coins(cat).await {
+                    Ok(c) => {
+                        tracing::info!(category = %cat, solana_coins = c.len(), "reference category loaded");
+                        for coin in c {
+                            self.reg.cg_coins.insert(coin.mint.clone(), coin);
+                        }
+                    }
+                    Err(e) => {
+                        tracing::warn!(category = %cat, error = %format_args!("{e:#}"), "reference category fetch failed")
+                    }
+                }
+            }
+            if !group.categories.is_empty() {
+                let mut coins = Vec::new();
+                let mut loaded = 0;
+                for cat in &group.categories {
+                    match self.cg.category_solana_coins(cat).await {
+                        Ok(c) => {
+                            tracing::info!(category = %cat, solana_coins = c.len(), "category loaded");
+                            for coin in &c {
+                                self.reg.cg_coins.insert(coin.mint.clone(), coin.clone());
+                            }
+                            coins.extend(c);
+                            loaded += 1;
+                        }
+                        Err(e) => {
+                            tracing::warn!(category = %cat, error = %format_args!("{e:#}"), "category fetch failed")
+                        }
+                    }
+                }
+                if loaded == 0 && !group.fallback_symbols.is_empty() {
+                    tracing::warn!(
+                        class = group.class.as_str(),
+                        n = group.fallback_symbols.len(),
+                        "categories unavailable; using fallback_symbols"
+                    );
+                    symbols.extend(group.fallback_symbols.iter());
+                }
+                coins.sort_by(|a, b| b.volume_24h_usd.total_cmp(&a.volume_24h_usd));
+                let mut taken = BTreeSet::new();
+                for c in coins {
+                    if taken.len() >= group.top_n {
+                        break;
+                    }
+                    if c.volume_24h_usd < group.min_coin_volume_usd || !taken.insert(c.mint.clone())
+                    {
+                        continue;
+                    }
+                    targets.push((group.class, c.mint));
+                }
+            }
+            for sym in symbols {
                 if let Some(m) = self.resolved.get(sym) {
                     targets.push((group.class, m.clone()));
                     continue;
@@ -79,7 +132,9 @@ impl<'a> Discovery<'a> {
                         }
                         None => tracing::warn!(symbol = %sym, "no pools found for symbol"),
                     },
-                    Err(e) => tracing::warn!(symbol = %sym, error = %e, "search failed"),
+                    Err(e) => {
+                        tracing::warn!(symbol = %sym, error = %format_args!("{e:#}"), "search failed")
+                    }
                 }
             }
         }
@@ -87,7 +142,7 @@ impl<'a> Discovery<'a> {
         if self.cfg.trending.enabled {
             match self.trending_targets().await {
                 Ok(t) => targets.extend(t),
-                Err(e) => tracing::warn!(error = %e, "trending fetch failed"),
+                Err(e) => tracing::warn!(error = %format_args!("{e:#}"), "trending fetch failed"),
             }
         }
 
@@ -101,7 +156,7 @@ impl<'a> Discovery<'a> {
             let pools = match self.cg.token_pools(&mint).await {
                 Ok(p) => p,
                 Err(e) => {
-                    tracing::warn!(%mint, error = %e, "token pools failed");
+                    tracing::warn!(%mint, error = %format_args!("{e:#}"), "token pools failed");
                     continue;
                 }
             };
@@ -149,7 +204,9 @@ impl<'a> Discovery<'a> {
                         self.reg.rate_pools.insert(q.clone(), addr);
                     }
                 }
-                Err(e) => tracing::warn!(quote = %q, error = %e, "rate pool lookup failed"),
+                Err(e) => {
+                    tracing::warn!(quote = %q, error = %format_args!("{e:#}"), "rate pool lookup failed")
+                }
             }
         }
         Ok(added)
@@ -203,6 +260,7 @@ mod tests {
             reserve_usd: reserve,
             volume_24h_usd: volume,
             created_at: None,
+            tx_h1: None,
         }
     }
 

@@ -30,6 +30,22 @@ pub struct PoolInfo {
     pub reserve_usd: f64,
     pub volume_24h_usd: f64,
     pub created_at: Option<DateTime<Utc>>,
+    /// Swaps in the last hour (buys + sells), from CoinGecko's pool `transactions.h1`.
+    pub tx_h1: Option<u64>,
+}
+
+/// Recent trading on one pool, from CoinGecko's on-chain trades endpoint (last 24 h).
+/// A pool that hasn't traded for a while has a stale price: the usual source of a
+/// mid-price "edge" that isn't really there.
+#[derive(Debug, Clone, Serialize)]
+pub struct PoolActivity {
+    pub pool: String,
+    pub last_trade_at: Option<DateTime<Utc>>,
+    pub trades_1h: usize,
+    pub trades_24h: usize,
+    pub last_trade_usd: Option<f64>,
+    /// The endpoint returns at most 300 trades: on a busy pool the counts are a floor.
+    pub capped: bool,
 }
 
 impl PoolInfo {
@@ -61,9 +77,23 @@ impl PoolInfo {
     }
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct CategoryCoin {
+    pub id: String,
+    pub symbol: String,
+    pub mint: String,
+    pub volume_24h_usd: f64,
+    pub price_usd: Option<f64>,
+}
+
 pub struct CoinGecko {
     http: reqwest::Client,
+    /// on-chain (GeckoTerminal-schema) endpoints
     base: String,
+    /// core v3 API (categories, markets, coin list); not available on the keyless tier
+    core: Option<String>,
+    /// coin id -> Solana mint, fetched once
+    solana_mints: Mutex<Option<std::collections::HashMap<String, String>>>,
     auth: Option<(&'static str, String)>,
     gap: Duration,
     last: Mutex<Option<Instant>>,
@@ -74,9 +104,21 @@ impl CoinGecko {
         let key = std::env::var(&cfg.api_key_env)
             .ok()
             .filter(|k| !k.is_empty());
-        let (base, auth) = match cfg.tier {
+        let tier = match (cfg.tier, &key) {
+            (CgTier::Pro | CgTier::Demo, None) => {
+                tracing::warn!(
+                    "${} not set: falling back to the keyless GeckoTerminal tier \
+                     (slower, no categories). Get a free key at https://www.coingecko.com/en/api",
+                    cfg.api_key_env
+                );
+                CgTier::Public
+            }
+            (t, _) => t,
+        };
+        let (base, core, auth) = match tier {
             CgTier::Pro => (
                 "https://pro-api.coingecko.com/api/v3/onchain",
+                Some("https://pro-api.coingecko.com/api/v3"),
                 Some((
                     "x-cg-pro-api-key",
                     key.ok_or_else(|| anyhow!("tier=pro needs ${}", cfg.api_key_env))?,
@@ -84,12 +126,13 @@ impl CoinGecko {
             ),
             CgTier::Demo => (
                 "https://api.coingecko.com/api/v3/onchain",
+                Some("https://api.coingecko.com/api/v3"),
                 Some((
                     "x-cg-demo-api-key",
                     key.ok_or_else(|| anyhow!("tier=demo needs ${}", cfg.api_key_env))?,
                 )),
             ),
-            CgTier::Public => ("https://api.geckoterminal.com/api/v2", None),
+            CgTier::Public => ("https://api.geckoterminal.com/api/v2", None, None),
         };
         Ok(Self {
             http: reqwest::Client::builder()
@@ -97,10 +140,12 @@ impl CoinGecko {
                 .user_agent("longtail-scanner/0.1")
                 .build()?,
             base: base.to_string(),
+            core: core.map(str::to_string),
+            solana_mints: Mutex::new(None),
             auth,
-            // keyless GeckoTerminal allows ~30 req/min
-            gap: Duration::from_millis(if cfg.tier == CgTier::Public {
-                cfg.min_request_gap_ms.max(2_100)
+            // keyless GeckoTerminal is ~10 req/min in practice; pacing beats 429 backoff
+            gap: Duration::from_millis(if tier == CgTier::Public {
+                cfg.min_request_gap_ms.max(6_200)
             } else {
                 cfg.min_request_gap_ms
             }),
@@ -109,6 +154,18 @@ impl CoinGecko {
     }
 
     async fn get(&self, path_and_query: &str) -> Result<Value> {
+        self.get_url(&format!("{}{}", self.base, path_and_query))
+            .await
+    }
+
+    async fn get_core(&self, path_and_query: &str) -> Result<Value> {
+        let core = self.core.as_ref().ok_or_else(|| {
+            anyhow!("CoinGecko categories need tier = \"pro\" or \"demo\" (an API key)")
+        })?;
+        self.get_url(&format!("{core}{path_and_query}")).await
+    }
+
+    async fn get_url(&self, url: &str) -> Result<Value> {
         let mut attempt = 0u32;
         loop {
             {
@@ -122,8 +179,7 @@ impl CoinGecko {
                 }
                 *last = Some(Instant::now());
             }
-            let url = format!("{}{}", self.base, path_and_query);
-            let mut req = self.http.get(&url).header("accept", "application/json");
+            let mut req = self.http.get(url).header("accept", "application/json");
             if let Some((h, k)) = &self.auth {
                 req = req.header(*h, k);
             }
@@ -138,10 +194,90 @@ impl CoinGecko {
             }
             let body: Value = resp.json().await.context("decoding CoinGecko JSON")?;
             if !status.is_success() {
-                bail!("CoinGecko {status} for {path_and_query}: {body}");
+                bail!("CoinGecko {status} for {url}: {body}");
             }
             return Ok(body);
         }
+    }
+
+    /// Map of CoinGecko coin id -> Solana mint (one large call, cached).
+    pub async fn solana_mints(&self) -> Result<std::collections::HashMap<String, String>> {
+        if let Some(m) = self.solana_mints.lock().await.as_ref() {
+            return Ok(m.clone());
+        }
+        let v = self.get_core("/coins/list?include_platform=true").await?;
+        let map: std::collections::HashMap<String, String> = v
+            .as_array()
+            .ok_or_else(|| anyhow!("unexpected /coins/list payload"))?
+            .iter()
+            .filter_map(|c| {
+                let mint = c["platforms"]["solana"]
+                    .as_str()
+                    .filter(|m| !m.is_empty())?;
+                Some((c["id"].as_str()?.to_string(), mint.to_string()))
+            })
+            .collect();
+        *self.solana_mints.lock().await = Some(map.clone());
+        Ok(map)
+    }
+
+    /// Coins in a CoinGecko category that live on Solana, by 24h volume (desc).
+    pub async fn category_solana_coins(&self, category: &str) -> Result<Vec<CategoryCoin>> {
+        let mints = self.solana_mints().await?;
+        let mut out = Vec::new();
+        for page in 1..=4 {
+            let v = self
+                .get_core(&format!(
+                    "/coins/markets?vs_currency=usd&category={}&order=volume_desc&per_page=250&page={page}",
+                    urlencode(category)
+                ))
+                .await?;
+            let arr = v
+                .as_array()
+                .ok_or_else(|| anyhow!("unexpected /coins/markets payload: {v}"))?;
+            for c in arr {
+                let Some(id) = c["id"].as_str() else { continue };
+                if let Some(mint) = mints.get(id) {
+                    out.push(CategoryCoin {
+                        id: id.to_string(),
+                        symbol: c["symbol"].as_str().unwrap_or_default().to_string(),
+                        mint: mint.clone(),
+                        volume_24h_usd: c["total_volume"].as_f64().unwrap_or(0.0),
+                        price_usd: c["current_price"].as_f64(),
+                    });
+                }
+            }
+            if arr.len() < 250 {
+                break;
+            }
+        }
+        out.sort_by(|a, b| b.volume_24h_usd.total_cmp(&a.volume_24h_usd));
+        Ok(out)
+    }
+
+    /// Recent trades on one pool (CoinGecko returns up to 300 from the last 24 h).
+    pub async fn pool_activity(&self, pool: &str) -> Result<PoolActivity> {
+        let v = self
+            .get(&format!("/networks/{NETWORK}/pools/{pool}/trades"))
+            .await?;
+        let trades = v["data"].as_array().cloned().unwrap_or_default();
+        let ts: Vec<DateTime<Utc>> = trades
+            .iter()
+            .filter_map(|t| t["attributes"]["block_timestamp"].as_str())
+            .filter_map(|s| DateTime::parse_from_rfc3339(s).ok())
+            .map(|d| d.with_timezone(&Utc))
+            .collect();
+        let hour_ago = Utc::now() - chrono::Duration::hours(1);
+        Ok(PoolActivity {
+            pool: pool.to_string(),
+            last_trade_at: ts.iter().max().copied(),
+            trades_1h: ts.iter().filter(|t| **t >= hour_ago).count(),
+            trades_24h: ts.len(),
+            last_trade_usd: trades
+                .first()
+                .and_then(|t| num(&t["attributes"]["volume_in_usd"])),
+            capped: trades.len() >= 300,
+        })
     }
 
     /// Free-text pool search (symbol, name or address).
@@ -263,6 +399,13 @@ pub fn parse_pools(v: &Value) -> Result<Vec<PoolInfo>> {
                 .as_str()
                 .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
                 .map(|d| d.with_timezone(&Utc)),
+            tx_h1: {
+                let h1 = &a["transactions"]["h1"];
+                match (h1["buys"].as_u64(), h1["sells"].as_u64()) {
+                    (None, None) => None,
+                    (b, s) => Some(b.unwrap_or(0) + s.unwrap_or(0)),
+                }
+            },
         });
     }
     Ok(out)
