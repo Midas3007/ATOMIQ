@@ -125,3 +125,15 @@ A check inside the transaction makes it fail unless it made money. Tested on mai
 
 @coingecko_api @superteam
 ```
+
+## Any day · `day-11.png` (250 characters)
+
+```
+Building ATOMIQ in public, on the @coingecko_api.
+
+CoinGecko finds the market: 43 tokens and 168 Solana pools, picked automatically. It also flags pools that stopped trading.
+
+54 signals checked so far, 0 survived. Every result is posted.
+
+@superteam
+```

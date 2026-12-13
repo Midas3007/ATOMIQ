@@ -13,7 +13,7 @@
 <script src="data.js"></script>
 <script>
 // Daily build-in-public cards, 1080x1350 (4:5). Every number is read from the live capture
-// (../demo-film/capture) or from verified.jsonl (data.js). ?card=1..10
+// (../demo-film/capture) or from verified.jsonl (data.js). ?card=1..11
 const W = 1080, H = 1350;
 const cv = document.getElementById('c'); cv.width = W; cv.height = H;
 const ctx = cv.getContext('2d');
@@ -220,6 +220,27 @@ const CARDS = {
      'Live sending stays off until the wallet is funded.']
       .forEach((l, i) => { ctx.fillStyle = C.gold; ctx.fillText('·', 90, by + 52 + i * 44); ctx.fillStyle = C.text; ctx.fillText(l, 116, by + 52 + i * 44); });
     footer('Solana mainnet simulations · nothing was sent');
+  },
+  11() {
+    const y = head('BUILDING IN PUBLIC', 'Built on CoinGecko, in the open.', 'ATOMIQ hunts price gaps in the long tail of Solana: tokenized stocks, FX stablecoins and alts. CoinGecko is where it starts.');
+    const steps = [
+      ['01', 'CoinGecko finds the market', `${FX.tokens} tokens and ${FX.pools} pools, picked automatically. ${FX.stocks} of the tokens are stocks.`],
+      ['02', 'CoinGecko spots dead pools', 'Trades in the last hour tell ATOMIQ which prices have frozen.'],
+      ['03', 'Solana prices every pool', 'Live from the chain, every cost counted.'],
+      ['04', 'Jupiter double-checks', `${S.verified} signals checked so far. ${S.profitable} survived, and that's posted too.`],
+    ];
+    let yy = y + 10;
+    steps.forEach(([n, t, d], i) => {
+      ctx.textAlign = 'left';
+      ctx.font = `500 26px ${F.mono}`; ctx.fillStyle = i < 2 ? C.gold2 : C.grey; ctx.fillText(n, 90, yy + 30);
+      ctx.font = `600 34px ${F.disp}`; ctx.fillStyle = C.text; ctx.fillText(t, 160, yy + 30);
+      const dl = wrap(d, `400 25px ${F.ui}`, 820);
+      ctx.font = `400 25px ${F.ui}`; ctx.fillStyle = C.grey; dl.forEach((l, j) => ctx.fillText(l, 160, yy + 70 + j * 34));
+      yy += 80 + dl.length * 34 + 34;
+      if (i < steps.length - 1) { ctx.strokeStyle = C.line; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(160, yy - 30); ctx.lineTo(990, yy - 30); ctx.stroke(); }
+    });
+    ctx.font = `400 24px ${F.mono}`; ctx.fillStyle = C.gold2; ctx.fillText('Open source · github.com/Midas3007/ATOMIQ', 90, Math.min(yy + 30, 1150));
+    footer();
   },
   9() {
     const y = head('SUBMITTED', 'ATOMIQ is in.', 'Long-tail atomic arbitrage on Solana, built on the CoinGecko API. Open source, with a demo and every result, good or bad.');
