@@ -113,3 +113,15 @@ Long-tail atomic arbitrage on Solana: find the gap, verify it, all or nothing.
 Open source, with every result, good or bad:
 github.com/Midas3007/ATOMIQ
 ```
+
+## Sun 13 Dec · `day-10.png` (260 characters)
+
+```
+Day 10: ATOMIQ can now back-run.
+
+When a big swap knocks a pool off its price, it trades it back in one Jito bundle.
+
+A check inside the transaction makes it fail unless it made money. Tested on mainnet: short by 5 cents, it reverts.
+
+@coingecko_api @superteam
+```

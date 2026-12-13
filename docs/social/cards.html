@@ -13,7 +13,7 @@
 <script src="data.js"></script>
 <script>
 // Daily build-in-public cards, 1080x1350 (4:5). Every number is read from the live capture
-// (../demo-film/capture) or from verified.jsonl (data.js). ?card=1..9
+// (../demo-film/capture) or from verified.jsonl (data.js). ?card=1..10
 const W = 1080, H = 1350;
 const cv = document.getElementById('c'); cv.width = W; cv.height = H;
 const ctx = cv.getContext('2d');
@@ -196,6 +196,30 @@ const CARDS = {
     if (FX.xi) bigStat(`+${FX.xi.live} bps`, `${FX.xi.sym} VS ${FX.xi.twin} · LIVE (+${FX.xi.cg} ON COINGECKO)`, 90, y + 140);
     crop({ x: B.xiss.x, y: B.xiss.y, w: 860, h: 420 }, 90, y + 230, 900);
     footer();
+  },
+  10() {
+    const y = head('BUILD · BACK-RUNNING', 'It can only land if it wins.', 'When a big swap knocks a pool off its price, ATOMIQ can trade it back in one Jito bundle. A check inside the transaction fails it unless it made money.');
+    const rows = [
+      ['$ longtail simulate USDG --min-profit=0.05', '#9fb0a2'],
+      ['  guard   must hold start + loan + fee + $0.05 before repay', C.text],
+      ['  RESULT  REVERTED at the guard: insufficient funds', C.red],
+      ['', C.text],
+      ['$ longtail simulate USDG --min-profit=-1', '#9fb0a2'],
+      ['  RESULT  SUCCESS (the guard lets it through)', C.green],
+    ];
+    const py = y + 20, ph = 70 + rows.length * 40;
+    panel(90, py, 900, ph, '#04060a');
+    ctx.textAlign = 'left'; ctx.font = `400 21px ${F.mono}`;
+    rows.forEach(([l, c], i) => { ctx.fillStyle = c; ctx.fillText(l, 122, py + 56 + i * 40); });
+    const by = py + ph + 70;
+    ctx.font = `500 22px ${F.mono}`; ctx.fillStyle = C.gold2; ctx.fillText('ALSO NEW', 90, by);
+    ctx.font = `400 26px ${F.ui}`; ctx.fillStyle = C.text;
+    ['Price-jump detection: a big swap puts that route first.',
+     'Auto gas top-up: below 0.01 SOL, profit buys it back to 0.03.',
+     'Dry run on mainnet: $4.44 USDC → +0.0779 SOL.',
+     'Live sending stays off until the wallet is funded.']
+      .forEach((l, i) => { ctx.fillStyle = C.gold; ctx.fillText('·', 90, by + 52 + i * 44); ctx.fillStyle = C.text; ctx.fillText(l, 116, by + 52 + i * 44); });
+    footer('Solana mainnet simulations · nothing was sent');
   },
   9() {
     const y = head('SUBMITTED', 'ATOMIQ is in.', 'Long-tail atomic arbitrage on Solana, built on the CoinGecko API. Open source, with a demo and every result, good or bad.');
